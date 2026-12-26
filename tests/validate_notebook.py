@@ -115,7 +115,7 @@ for bad in (f"http://{sessions[0]}-colab.googleusercontent.com/",
 assert 'ENV["ACEMUSIC_ALLOWED_HOSTS"]=PROXY_HOST' in start_text
 assert '_ace_api("/api/identity",host)' in start_text
 assert 'status.get("running")==[]' in start_text
-assert "proxyPort({int(PORT)}" in start_text
+assert "proxyPort({int(proxy_port)}" in start_text
 print("OK: 14 dynamic proxy validation cases including colab.dev; distinct reconnect hosts and idle-only restart.")
 
 # Blackwell G4 is detected by compute capability, not a server name.
@@ -262,3 +262,74 @@ for source in (start_text,v3_text):
 assert "ACE_Music_OneClick_V3.ipynb" in (Path(__file__).resolve().parents[1]/".github/workflows/validate.yml").read_text()
 assert "ACE_Music_OneClick_V3.ipynb" in (Path(__file__).resolve().parents[1]/"README.md").read_text()
 print("OK: 14 behavioral cases across both notebooks; exact host, no duplicate restart, busy-service guard, V3 CI path and README.")
+
+# Exercise the real loopback HTTP gateway with a simulated Colab relay whose
+# internal Host differs from the public URL. No external network or GPU.
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import http.client
+import threading
+import secrets
+import hmac
+import ipaddress
+from urllib.parse import urlsplit,urlunsplit
+test_tree=ast.parse(v3_text)
+gateway_defs=[node for node in test_tree.body if isinstance(node,ast.FunctionDef)
+              and node.name in ("_gateway_host","_make_private_gateway")]
+gateway_ns={"re":re,"urlsplit":urlsplit,"BaseHTTPRequestHandler":BaseHTTPRequestHandler,
+            "ThreadingHTTPServer":ThreadingHTTPServer,"http":http,"threading":threading,
+            "secrets":secrets,"hmac":hmac,"ipaddress":ipaddress,"json":json}
+exec(compile(ast.Module(body=gateway_defs,type_ignores=[]),"<private-gateway>","exec"),gateway_ns)
+observed=[]
+class FakeACE(BaseHTTPRequestHandler):
+    def log_message(self,*args):pass
+    def answer(self):
+        expected=f"127.0.0.1:{self.server.server_port}"
+        seen=dict(self.headers.items())
+        observed.append(seen)
+        valid=seen.get("Host")==expected and not any(k.lower() in ("cookie","authorization","x-colab-runtime-proxy-token") for k in seen)
+        if self.command=="POST":
+            valid=valid and seen.get("Origin")=="http://"+expected
+            self.rfile.read(int(seen.get("Content-Length","0")))
+        data=b"<html>ACE</html>" if valid else b"Host not allowed"
+        self.send_response(200 if valid else 403)
+        self.send_header("Content-Type","text/html")
+        self.send_header("Content-Length",str(len(data)))
+        self.end_headers()
+        if self.command!="HEAD":self.wfile.write(data)
+    do_GET=do_POST=answer
+backend=ThreadingHTTPServer(("127.0.0.1",0),FakeACE)
+bus=threading.Thread(target=backend.serve_forever,daemon=True);bus.start()
+relay,state,probe=gateway_ns["_make_private_gateway"](backend.server_port)
+state["origin"]="https://dynamic.public.prod.r.colab.dev"
+state["root_url"]=state["origin"]+"/"
+def ask(method,path,host="actual.relay.internal:8080",headers=None,body=None):
+    conn=http.client.HTTPConnection("127.0.0.1",relay.server_port,timeout=5)
+    hdr={"Host":host}
+    if headers:hdr.update(headers)
+    conn.request(method,path,body=body,headers=hdr)
+    ans=conn.getresponse()
+    result=ans.status,ans.read()
+    conn.close()
+    return result
+try:
+    assert ask("GET","/")[0]==403
+    assert ask("GET","/__ace_connect/wrong")[0]==403
+    assert ask("GET",probe)[0]==303 and state["verified"] is True
+    assert state["host"]=="actual.relay.internal:8080"
+    assert ask("GET","/")== (200,b"<html>ACE</html>")
+    assert ask("GET","/",host="other.relay.internal")[0]==403
+    assert ask("POST","/api/sessions",headers={"Origin":"https://evil.example","Content-Type":"application/json"},body=b"{}")[0]==403
+    assert ask("POST","/api/sessions",headers={"Content-Type":"application/json"},body=b"{}")[0]==403
+    assert ask("POST","/api/sessions",headers={"Origin":state["origin"],"Content-Type":"application/json","Cookie":"never-forward","Authorization":"secret","X-Colab-Runtime-Proxy-Token":"private"},body=b"{}")[0]==200
+    assert ask("POST","/api/sessions",headers={"Sec-Fetch-Site":"same-origin","Content-Type":"application/json"},body=b"{}")[0]==200
+    assert ask("GET",probe,host="other.relay.internal")[0]==403
+finally:
+    relay.shutdown();relay.server_close()
+    backend.shutdown();backend.server_close()
+assert len(observed)==3
+v4=json.loads((Path(__file__).resolve().parents[1]/"ACE_Music_OneClick_V4.ipynb").read_text())
+v4_text="".join(next(c for c in v4["cells"] if c["cell_type"]=="code")["source"])
+ast.parse(v4_text,filename="private-gateway-v4")
+assert "ACE COLAB V4" in v4_text and "USE_PRIVATE_GATEWAY = True" in v4_text
+assert normalized_one_click(v3_text).replace('print("ACE COLAB V4 — PRIVATE GATEWAY | LOCAL SHEETSAGE2 | FAST RESTART",flush=True)','') == "\n".join(line for line in v4_text.splitlines() if not line.startswith("#@title") and not line.startswith('print("ACE COLAB V4'))
+print("OK: actual HTTP relay Host mismatch fixed by private bootstrap; cross-origin and unpinned requests rejected, cookies/tokens stripped; V4 snapshot.")
