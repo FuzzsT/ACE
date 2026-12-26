@@ -274,10 +274,10 @@ import ipaddress
 from urllib.parse import urlsplit,urlunsplit
 test_tree=ast.parse(v3_text)
 gateway_defs=[node for node in test_tree.body if isinstance(node,ast.FunctionDef)
-              and node.name in ("_gateway_host","_make_private_gateway")]
+              and node.name in ("_gateway_host","_make_private_gateway","_read_gateway_chunks")]
 gateway_ns={"re":re,"urlsplit":urlsplit,"BaseHTTPRequestHandler":BaseHTTPRequestHandler,
             "ThreadingHTTPServer":ThreadingHTTPServer,"http":http,"threading":threading,
-            "secrets":secrets,"hmac":hmac,"ipaddress":ipaddress,"json":json}
+            "secrets":secrets,"hmac":hmac,"ipaddress":ipaddress,"json":json,"tempfile":tempfile}
 exec(compile(ast.Module(body=gateway_defs,type_ignores=[]),"<private-gateway>","exec"),gateway_ns)
 observed=[]
 class FakeACE(BaseHTTPRequestHandler):
@@ -302,11 +302,11 @@ bus=threading.Thread(target=backend.serve_forever,daemon=True);bus.start()
 relay,state,probe=gateway_ns["_make_private_gateway"](backend.server_port)
 state["origin"]="https://dynamic.public.prod.r.colab.dev"
 state["root_url"]=state["origin"]+"/"
-def ask(method,path,host="actual.relay.internal:8080",headers=None,body=None):
+def ask(method,path,host="actual.relay.internal:8080",headers=None,body=None,encode_chunked=False):
     conn=http.client.HTTPConnection("127.0.0.1",relay.server_port,timeout=5)
     hdr={"Host":host}
     if headers:hdr.update(headers)
-    conn.request(method,path,body=body,headers=hdr)
+    conn.request(method,path,body=body,headers=hdr,encode_chunked=encode_chunked)
     ans=conn.getresponse()
     result=ans.status,ans.read()
     conn.close()
@@ -322,11 +322,14 @@ try:
     assert ask("POST","/api/sessions",headers={"Content-Type":"application/json"},body=b"{}")[0]==403
     assert ask("POST","/api/sessions",headers={"Origin":state["origin"],"Content-Type":"application/json","Cookie":"never-forward","Authorization":"secret","X-Colab-Runtime-Proxy-Token":"private"},body=b"{}")[0]==200
     assert ask("POST","/api/sessions",headers={"Sec-Fetch-Site":"same-origin","Content-Type":"application/json"},body=b"{}")[0]==200
+    assert ask("POST","/api/sessions",headers={"Origin":state["origin"],"Content-Type":"application/json","Transfer-Encoding":"chunked"},body=iter([b"{",b"}"]),encode_chunked=True)[0]==200
+    assert ask("POST","/api/sessions",headers={"Origin":state["origin"],"Transfer-Encoding":"chunked","Content-Length":"5"},body=b"0\r\n\r\n")[0]==400
+    assert ask("POST","/api/sessions",headers={"Origin":state["origin"],"Transfer-Encoding":"chunked"},body=b"ZZ\r\n",encode_chunked=False)[0]==400
     assert ask("GET",probe,host="other.relay.internal")[0]==403
 finally:
     relay.shutdown();relay.server_close()
     backend.shutdown();backend.server_close()
-assert len(observed)==3
+assert len(observed)==4
 v4=json.loads((Path(__file__).resolve().parents[1]/"ACE_Music_OneClick_V4.ipynb").read_text())
 v4_text="".join(next(c for c in v4["cells"] if c["cell_type"]=="code")["source"])
 ast.parse(v4_text,filename="private-gateway-v4")
@@ -363,3 +366,19 @@ for key,value in (("readiness","loading"),("busy",True),("current","song"),("run
 idle_ns["_ace_api"]=lambda path:{}
 assert idle_ns["_ace_idle_for_proxy_restart"]() is False
 print("OK: rollback after failed restart, 80-stage bounded launch report, seven idle predicate cases.")
+
+import io
+decode=gateway_ns["_read_gateway_chunks"]
+spool,length=decode(io.BytesIO(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"),10)
+assert length==5 and spool.read()==b"abcde"
+spool.close()
+for data,limit,typ in [(b"ZZ\r\n",10,ValueError),(b"3\r\na",10,ValueError),
+                       (b"0\r\nX-Test: value\r\n\r\n",10,ValueError),
+                       (b"B\r\n",10,OverflowError)]:
+    try:
+        decode(io.BytesIO(data),limit)
+    except typ:
+        pass
+    else:
+        raise AssertionError("Invalid/oversized chunks must fail")
+print("OK: actual HTTP chunked uploads, strict ambiguity rejection, truncated and oversized bodies.")
