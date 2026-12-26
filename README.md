@@ -1,8 +1,11 @@
 # ACE Music Flash — Colab AIO
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_Colab.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_OneClick.ipynb)
 
-**[Uruchom notebook w Google Colab](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_Colab.ipynb)**
+**[ONE CLICK — START + URL strony](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_OneClick.ipynb)** · [Zaawansowany notebook AIO](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_Colab.ipynb)
+
+### One Click (interfejs WWW)
+Wybierz GPU i uruchom jedyną komórkę START. Po instalacji notebook pokazuje prywatny adres ACE z proxy Colab i panel osadzony (nowa karta może zwrócić 403 wskutek ograniczeń przeglądarki). Jeśli ACE już działa, ponowne START pokazuje istniejący panel bez restartu. Web UI używaj tylko w uprawnionym środowisku, np. planie Colab z dodatnim saldem compute units. W bezpłatnej sesji zarządzanej korzystaj z formularzy AIO, zgodnie z [FAQ Colab](https://research.google.com/colaboratory/faq.html).
 
 Niezależna integracja z [ACE Music V1 Flash](https://github.com/ACE-Music/ACE-Music-V1-Flash), nie fork zawierający wagi. Notebook pobiera najnowsze stabilne wydanie z GitHub, klonuje odpowiadający mu tag, sprawdza SHA256 natywnej paczki Linux i instaluje oficjalne środowisko uv (bez zmieniania Pythona Colab). Następnie pobiera tylko wymagane checkpointy. W dniu przygotowania aktualne wydanie upstream to v0.4.1.
 
