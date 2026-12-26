@@ -151,3 +151,50 @@ retry_ns["output"]=FakeOutput(5)
 assert retry_ns["_get_colab_proxy"]()==(None,None)
 assert retry_ns["output"].calls==3
 print("OK: G4 profile gates and bounded frontend disconnect recovery.")
+
+# SheetSage2 installation should never modify or execute a Drive-based .venv.
+import tempfile
+import time
+from types import SimpleNamespace
+import subprocess
+sheet_func=next(node for node in ast.walk(start_tree) if isinstance(node,ast.FunctionDef) and node.name=="install_sheet_runtime")
+with tempfile.TemporaryDirectory() as td:
+    root=Path(td)/"runtime"
+    models=Path(td)/"drive"/"models"
+    weights=models/"sheetsage2"
+    for folder in (weights/"SheetSage2",weights/"MERT-v2-FullSong",weights/".venv",root):
+        folder.mkdir(parents=True,exist_ok=True)
+    (weights/"SheetSage2"/"requirements.txt").write_text("test-only")
+    (weights/".venv"/"sentinel").write_text("must not delete")
+    calls=[]
+    def fake_logged(args,name,env,check=True):
+        calls.append((list(map(str,args)),name))
+        if name=="addon-sheetsage2-venv":
+            target=Path(args[-1])
+            (target/"bin").mkdir(parents=True)
+            (target/"bin"/"python").write_text("fake test interpreter")
+        return 0
+    ns={"INSTALL_SHEETSAGE2":True,"MODELS":models,"ROOT":root,"ENV":{},"LOG":root,
+        "gpu":{"cap":"7.5"},"commit":"test","time":time,"subprocess":subprocess,
+        "shutil":SimpleNamespace(which=lambda name:"/usr/bin/uv"),
+        "ace_args":lambda action,p:[action,"--models",str(models)],"logged":fake_logged}
+    exec(compile(ast.Module(body=[sheet_func],type_ignores=[]),"<local-sheet-runtime>","exec"),ns)
+    install=ns["install_sheet_runtime"]
+    out=install({"precision":"int4"})
+    assert out==root/"sheetsage2-runtime"
+    assert (out/"SheetSage2").resolve()==weights/"SheetSage2"
+    assert (out/".venv"/"bin"/"python").is_file()
+    assert (weights/".venv"/"sentinel").read_text()=="must not delete"
+    assert all(str(weights/".venv") not in arg for args,name in calls for arg in args)
+    assert any(name=="addon-sheetsage2-venv" for args,name in calls)
+    calls.clear()
+    assert install({"precision":"int4"})==out
+    assert not any(name=="addon-sheetsage2-venv" for args,name in calls)
+    ns["logged"]=lambda args,name,env,check=True:1 if name=="addon-sheetsage2-weights" else 0
+    assert install({"precision":"int4"}) is None
+# The main setup does not pass --sheetsage2 and remains independent.
+prep=next(node for node in ast.walk(start_tree) if isinstance(node,ast.FunctionDef) and node.name=="prepare")
+assert "--sheetsage2" not in ast.unparse(prep)
+assert "addon-sheetsage2-register" in start_text
+assert 'response.status==200 and "text/html"' in start_text
+print("OK: local SheetSage2 venv, preserved Drive sentinel, cached reuse, optional failure independence and HTML verification.")
