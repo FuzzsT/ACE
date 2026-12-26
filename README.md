@@ -1,10 +1,10 @@
 # ACE Music Flash — Colab AIO
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_OneClick.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_OneClick_V3.ipynb)
 
-**[ONE CLICK — START + URL strony](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_OneClick.ipynb)** · [Zaawansowany notebook AIO](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_Colab.ipynb)
+**[ONE CLICK — START + URL strony](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_OneClick_V3.ipynb)** · [Zaawansowany notebook AIO](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_Colab.ipynb)
 
-### One Click (interfejs WWW)
+### One Click V3 (interfejs WWW)
 Wybierz GPU i uruchom jedyną komórkę START. Po instalacji notebook pokazuje prywatny adres ACE z proxy Colab i panel osadzony (nowa karta może zwrócić 403 wskutek ograniczeń przeglądarki). Jeśli ACE już działa, ponowne START pokazuje istniejący panel bez restartu.
 
 **Fast restart:** `PERSIST_MODELS` i `PERSIST_COMPILE_CACHE` są domyślnie włączone w One Click. Za pierwszym razem zezwól na montowanie prywatnego Google Drive i zapewnij miejsce na modele (ok. 12 GiB dla INT4 ze sprawdzonego odczytu) oraz dodatkowy cache. Wagi są zachowywane w `MyDrive/ACE-Flash/models`; archiwum kompilacji vLLM/TorchInductor jest zapisywane po pomyślnym starcie i odtwarzane lokalnie przy zgodnym profilu, wersji i GPU. Nie udostępniaj tego folderu obcym (cache zawiera kod wykonywalny). Zależności i rozgrzewkę nadal może być trzeba wykonać, a inny GPU/driver/wersja może wymusić ponowną kompilację. Przy braku miejsca wyłącz odpowiednią opcję. Nie jest to gwarancja określonego czasu startu. Web UI używaj tylko w uprawnionym środowisku, np. planie Colab z dodatnim saldem compute units. W bezpłatnej sesji zarządzanej korzystaj z formularzy AIO, zgodnie z [FAQ Colab](https://research.google.com/colaboratory/faq.html).
@@ -61,3 +61,5 @@ Kod upstream [Apache-2.0](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/m
 ### Diagnostyka Colab: `Host not allowed`
 
 ACE chroni API przez weryfikację Host/Origin. One Click pobiera prywatny URL z oficjalnego `google.colab.kernel.proxyPort`, dopuszcza wyłącznie dokładny host tej sesji przez [`ACEMUSIC_ALLOWED_HOSTS`](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/v0.4.1/docs/API.md) i sprawdza jego odpowiedź na `/api/identity` przed pokazaniem panelu. Jeśli stary serwer blokuje ten host, START może ponownie uruchomić wyłącznie bezczynną usługę. Nie stosujemy wildcardów, publicznych tuneli ani wyłączania weryfikacji Origin. Jeżeli Colab lub przeglądarka nie udostępnią prawidłowej domeny, korzystaj z notebookowego formularza AIO.
+
+**Odświeżanie proxy V3:** po dłuższej rozgrzewce lub nieudanym lokalnym teście Host/API/HTML notebook pobiera aktualny URL przez oficjalne Colab proxyPort. Jeśli nowy host wymaga zmiany, ponownie uruchamia wyłącznie bezczynną usługę i sprawdza odpowiedź, zachowując istniejące modele. Jeśli trwa generowanie, nie przerywa utworu. Lokalny test HTTP nie jest potwierdzeniem działania przeglądarki.
