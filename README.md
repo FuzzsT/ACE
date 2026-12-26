@@ -27,6 +27,12 @@ Niezależna integracja z [ACE Music V1 Flash](https://github.com/ACE-Music/ACE-M
 - Telemetria nvidia-smi tylko na wybranej karcie: liczba próbek, szczyt GPU/VRAM, czas i heartbeat podczas milczenia logu. Nie jest to procent ukończenia utworu. Każda próba ma świeży log (stary OOM nie uruchamia fallbacku).
 - Celowo nie wymuszamy TF32 na T4, nie kopiujemy Real-ESRGAN/NVENC/channels_last z modeli wideo ani globalnego eksperymentalnego alokatora (ryzyko konfliktu z vLLM).
 
+## Colab Fast Auto — test wydajności
+
+One Click domyślnie wybiera **fast-auto**: INT4 z niskim VRAM w trybie streaming na T4/SM75 przy ≥12 GiB wolnego VRAM, pełny INT4 streaming na SM80+ przy ≥16 GiB; przy mniejszej pamięci safe-int4 staged. Na L4/H100 można ręcznie wypróbować **fast-fp8** (SM89+, ≥16 GiB wolnego VRAM); to eksperyment, nie zmierzony zysk. A100 nie ma natywnego FP8. **high-bf16** pozostaje wyborem precyzji, a **auto** zachowuje dotychczasowe profile. DSpark jest opcjonalny i nie jest włączany w ciasnej pamięci. 
+
+Oficjalny [benchmark ACE v0.4.1](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/v0.4.1/docs/RESULTS.md) dla A100 40 GB, INT4, bez partytury, raportuje 39,3 s dla utworu o średniej długości 198 s; to wynik upstream na jego sprzęcie, nie wynik Colab. W Studio → Performance profile można porównać tryby na otrzymanym GPU. Nie wymuszamy FlashAttention, TensorRT, TF32 na T4 ani nie instalujemy niezgodnych wersji CUDA. Dodatkowe modele encoder/SheetSage2 nie przyspieszają generowania; wyłącz je, jeśli nie są potrzebne i brakuje miejsca. Zachowujemy cache na prywatnym Dysku, a zmiana profilu/GPU może oznaczać nowy warmup.
+
 ## Profile
 
 | GPU / pamięć dostępna | Profil | Strategia |
