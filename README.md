@@ -14,11 +14,20 @@ Niezależna integracja z [ACE Music V1 Flash](https://github.com/ACE-Music/ACE-M
 4. Opcjonalnie zapisz modele/wyniki na własnym Google Drive, uruchom benchmark lub udostępniony przez Colab panel WWW (tylko jeśli warunki sesji na to pozwalają). Nie wykorzystujemy publicznych tuneli.
 5. Zatrzymaj usługę, aby zwolnić GPU. Pliki w `/content` znikną po usunięciu sesji.
 
+## Aktualizacja V2 — inspiracje ze Smart Video Studio
+
+- Ręczny `stream-int4` (min. 12 GiB wolnego VRAM) pozwala porównać szybszy streaming z domyślnym T4 staged; OOM podczas startu może przełączyć na safe-int4.
+- `CUDA_MODULE_LOADING=LAZY`, ograniczona domyślna liczba wątków CPU i cache TorchInductor kluczowany przez commit upstream i compute capability.
+- `COMPILE_MODE`: upstream-auto, eager, compile; opcjonalny test A/B z warmupem i identycznym promptem/seedem. Raport nie wymusza automatycznego wyboru ani nie potwierdza, że wewnętrzny compiler nie przeszedł na eager.
+- Telemetria nvidia-smi tylko na wybranej karcie: liczba próbek, szczyt GPU/VRAM, czas i heartbeat podczas milczenia logu. Nie jest to procent ukończenia utworu. Każda próba ma świeży log (stary OOM nie uruchamia fallbacku).
+- Celowo nie wymuszamy TF32 na T4, nie kopiujemy Real-ESRGAN/NVENC/channels_last z modeli wideo ani globalnego eksperymentalnego alokatora (ryzyko konfliktu z vLLM).
+
 ## Profile
 
 | GPU / pamięć dostępna | Profil | Strategia |
 |---|---|---|
 | T4 / Turing SM75, <16 GiB wolne | safe-int4 | LM INT4, przed Ampere vLLM FP16, staged, low VRAM, half decoder, jeden utwór |
+| ≥12 GiB wolne, test ręczny | stream-int4 | LM INT4, niskie VRAM, streaming; wynik porównaj z staged |
 | L4 / A10 / inne z 16–<24 GiB wolne | balanced-int8 | LM INT8, streaming |
 | A100 / H100 / inne SM80+ z ≥24 GiB wolne | high-bf16 | LM BF16, streaming |
 
