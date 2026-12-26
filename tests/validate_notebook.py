@@ -200,7 +200,7 @@ assert 'response.status==200 and "text/html"' in start_text
 print("OK: local SheetSage2 venv, preserved Drive sentinel, cached reuse, optional failure independence and HTML verification.")
 
 # Versioned recovery URL is a verified snapshot of the fixed One Click cell.
-v3=json.loads((root/"ACE_Music_OneClick_V3.ipynb").read_text())
+v3=json.loads((Path(__file__).resolve().parents[1]/"ACE_Music_OneClick_V3.ipynb").read_text())
 v3_code=[c for c in v3["cells"] if c["cell_type"]=="code"]
 assert len(v3_code)==1 and not v3_code[0]["outputs"]
 v3_text="".join(v3_code[0]["source"])
