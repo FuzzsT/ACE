@@ -290,24 +290,31 @@ class FakeACE(BaseHTTPRequestHandler):
         if self.command=="POST":
             valid=valid and seen.get("Origin")=="http://"+expected
             self.rfile.read(int(seen.get("Content-Length","0")))
-        data=b"<html>ACE</html>" if valid else b"Host not allowed"
-        self.send_response(200 if valid else 403)
+        if self.path=="/api/library/upload":
+            normalized={k.lower():v for k,v in seen.items()}
+            valid=valid and normalized.get("x-filename")=="original%20demo.flac" and normalized.get("x-workspace")=="demo%20space"
+        partial=(self.path=="/audio-demo" and seen.get("Range")=="bytes=0-2")
+        data=b"abc" if valid and partial else (b"<html>ACE</html>" if valid else b"Host not allowed")
+        self.send_response(206 if valid and partial else (200 if valid else 403))
+        if valid and partial:self.send_header("Content-Range","bytes 0-2/9")
         self.send_header("Content-Type","text/html")
         self.send_header("Content-Length",str(len(data)))
         self.end_headers()
         if self.command!="HEAD":self.wfile.write(data)
-    do_GET=do_POST=answer
+    do_GET=do_POST=do_HEAD=answer
 backend=ThreadingHTTPServer(("127.0.0.1",0),FakeACE)
 bus=threading.Thread(target=backend.serve_forever,daemon=True);bus.start()
 relay,state,probe=gateway_ns["_make_private_gateway"](backend.server_port)
 state["origin"]="https://dynamic.public.prod.r.colab.dev"
 state["root_url"]=state["origin"]+"/"
+response_headers={}
 def ask(method,path,host="actual.relay.internal:8080",headers=None,body=None):
     conn=http.client.HTTPConnection("127.0.0.1",relay.server_port,timeout=5)
     hdr={"Host":host}
     if headers:hdr.update(headers)
     conn.request(method,path,body=body,headers=hdr)
     ans=conn.getresponse()
+    response_headers.clear();response_headers.update(dict(ans.getheaders()))
     result=ans.status,ans.read()
     conn.close()
     return result
@@ -323,13 +330,21 @@ try:
     assert ask("POST","/api/sessions",headers={"Origin":state["origin"],"Content-Type":"application/json","Cookie":"never-forward","Authorization":"secret","X-Colab-Runtime-Proxy-Token":"private"},body=b"{}")[0]==200
     assert ask("POST","/api/sessions",headers={"Sec-Fetch-Site":"same-origin","Content-Type":"application/json"},body=b"{}")[0]==200
     assert ask("GET",probe,host="other.relay.internal")[0]==403
+    assert ask("POST","/api/library/upload",headers={"Origin":state["origin"],"Content-Type":"audio/flac","X-Filename":"original%20demo.flac","X-Workspace":"demo%20space"},body=b"synthetic test")[0]==200
+    assert ask("GET","/audio-demo",headers={"Range":"bytes=0-2"})==(206,b"abc")
+    assert response_headers.get("Content-Range")=="bytes 0-2/9"
+    assert ask("HEAD","/")== (200,b"")
+    backend.shutdown();backend.server_close()
+    assert ask("GET","/")[0]==502
 finally:
     relay.shutdown();relay.server_close()
     backend.shutdown();backend.server_close()
-assert len(observed)==3
+assert len(observed)==6
 v4=json.loads((Path(__file__).resolve().parents[1]/"ACE_Music_OneClick_V4.ipynb").read_text())
 v4_text="".join(next(c for c in v4["cells"] if c["cell_type"]=="code")["source"])
 ast.parse(v4_text,filename="private-gateway-v4")
 assert "ACE COLAB V4" in v4_text and "USE_PRIVATE_GATEWAY = True" in v4_text
 assert normalized_one_click(v3_text).replace('print("ACE COLAB V4 — PRIVATE GATEWAY | LOCAL SHEETSAGE2 | FAST RESTART",flush=True)','') == "\n".join(line for line in v4_text.splitlines() if not line.startswith("#@title") and not line.startswith('print("ACE COLAB V4'))
 print("OK: actual HTTP relay Host mismatch fixed by private bootstrap; cross-origin and unpinned requests rejected, cookies/tokens stripped; V4 snapshot.")
+
+print("OK: documented upload headers forwarded, Range/206 seek, HEAD and unavailable backend 502.")
