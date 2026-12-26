@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'ACE_Music_Colab.ipynb'
+      - 'ACE_Music_OneClick.ipynb'
       - 'README.md'
       - 'tests/**'
       - '.github/workflows/validate.yml'
