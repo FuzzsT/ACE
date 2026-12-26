@@ -25,6 +25,14 @@ assert choose(g(15000, "7.5"), "auto") == {
 assert choose(g(22000, "8.9"), "auto")["precision"] == "int8"
 assert choose(g(39000, "8.0"), "auto")["precision"] == "bf16"
 assert choose(g(79000, "9.0"), "safe-int4")["staged"]
+stream = choose(g(15000, "7.5"), "stream-int4")
+assert stream["precision"] == "int4" and stream["dtype"] == "float16" and not stream["staged"] and stream["low"]
+try:
+    choose(g(10000, "7.5"), "stream-int4")
+except ValueError:
+    pass
+else:
+    raise AssertionError("stream-int4 requires at least 12 GiB free")
 try:
     choose(g(15000, "7.5"), "high-bf16")
 except ValueError:
@@ -32,4 +40,4 @@ except ValueError:
 else:
     raise AssertionError("T4 must reject high-bf16")
 assert "https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_Colab.ipynb" in (root/"README.md").read_text()
-print(f"OK: {len(code)} Python cells compile via AST; 5 GPU policy cases; Colab link.")
+print(f"OK: {len(code)} Python cells compile via AST; 7 GPU policy cases; Colab link.")
