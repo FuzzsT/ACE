@@ -79,22 +79,34 @@ assert "VLLM_CACHE_ROOT" in start_text and "save_compile_cache(profile)" in star
 assert "PERSIST_MODELS = True" in start_text and "PERSIST_COMPILE_CACHE = True" in start_text
 print("OK: 11 Fast Auto/FP8 policy cases and persistent model/compiler cache wiring.")
 
-# Exact session Host validation, not wildcard allowlisting.
+# Session origins are returned by Colab and can change on reconnect.
 import re
 from urllib.parse import urlparse
+from uuid import uuid4
 proxy_func=next(node for node in ast.walk(start_tree) if isinstance(node,ast.FunctionDef) and node.name=="_validated_colab_proxy")
 proxy_ns={"re":re,"urlparse":urlparse}
 exec(compile(ast.Module(body=[proxy_func],type_ignores=[]),"<colab-proxy>","exec"),proxy_ns)
 validate=proxy_ns["_validated_colab_proxy"]
-good="https://session-example-23765-colab.googleusercontent.com/"
-assert validate(good,23765)==(good,"session-example-23765-colab.googleusercontent.com")
-assert validate("https://session-23765.colab.googleusercontent.com",23765)[1]=="session-23765.colab.googleusercontent.com"
-for bad in ("http://session-23765-colab.googleusercontent.com/","https://session-23766-colab.googleusercontent.com/",
-            "https://session-23765-colab.googleusercontent.com.evil.example/","https://evil.example/","https://foo.googleusercontent.com/",
-            "https://evil@session-23765-colab.googleusercontent.com/","https://session-23765-colab.googleusercontent.com:9999/",
-            "https://session-23765-colab.googleusercontent.com/?fake=1","https://session-23765-colab.googleusercontent.com/path"):
+# Randomized session names, different formats, different port, no embedded port,
+# and URL path/query. These are synthetic inputs, not configured servers.
+sessions=[uuid4().hex for _ in range(4)]
+samples=[
+    f"https://{sessions[0]}-colab.googleusercontent.com/",
+    f"https://{sessions[1]}.colab.googleusercontent.com/",
+    f"https://{sessions[2]}.googleusercontent.com:8443/path?route=dynamic",
+    f"https://{sessions[3]}.colab.research.google.com/proxy/",
+]
+for address in samples:
+    assert validate(address)==(address,urlparse(address).hostname)
+assert len({validate(address)[1] for address in samples})==len(samples)
+for bad in (f"http://{sessions[0]}-colab.googleusercontent.com/",
+            f"https://{sessions[0]}-colab.googleusercontent.com.evil.example/",
+            "https://evil.example/", "https://googleusercontent.com/",
+            f"https://evil@{sessions[0]}-colab.googleusercontent.com/",
+            f"https://{sessions[0]}-colab.googleusercontent.com:99999/",
+            "https://bad_label.googleusercontent.com/", "", None):
     try:
-        validate(bad,23765)
+        validate(bad)
     except ValueError:
         pass
     else:
@@ -102,4 +114,5 @@ for bad in ("http://session-23765-colab.googleusercontent.com/","https://session
 assert 'ENV["ACEMUSIC_ALLOWED_HOSTS"]=PROXY_HOST' in start_text
 assert '_ace_api("/api/identity",host)' in start_text
 assert 'status.get("running")==[]' in start_text
-print("OK: 11 proxy validation cases; exact Host guard and idle-only restart wiring.")
+assert "proxyPort({int(PORT)}" in start_text
+print("OK: 13 dynamic proxy validation cases; distinct reconnect hosts and idle-only restart.")
