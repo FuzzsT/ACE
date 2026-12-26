@@ -89,12 +89,13 @@ exec(compile(ast.Module(body=[proxy_func],type_ignores=[]),"<colab-proxy>","exec
 validate=proxy_ns["_validated_colab_proxy"]
 # Randomized session names, different formats, different port, no embedded port,
 # and URL path/query. These are synthetic inputs, not configured servers.
-sessions=[uuid4().hex for _ in range(4)]
+sessions=[uuid4().hex for _ in range(5)]
 samples=[
     f"https://{sessions[0]}-colab.googleusercontent.com/",
     f"https://{sessions[1]}.colab.googleusercontent.com/",
     f"https://{sessions[2]}.googleusercontent.com:8443/path?route=dynamic",
     f"https://{sessions[3]}.colab.research.google.com/proxy/",
+    f"https://{sessions[4]}.prod.r.colab.dev/",
 ]
 for address in samples:
     assert validate(address)==(address,urlparse(address).hostname)
@@ -115,4 +116,38 @@ assert 'ENV["ACEMUSIC_ALLOWED_HOSTS"]=PROXY_HOST' in start_text
 assert '_ace_api("/api/identity",host)' in start_text
 assert 'status.get("running")==[]' in start_text
 assert "proxyPort({int(PORT)}" in start_text
-print("OK: 13 dynamic proxy validation cases; distinct reconnect hosts and idle-only restart.")
+print("OK: 14 dynamic proxy validation cases including colab.dev; distinct reconnect hosts and idle-only restart.")
+
+# Blackwell G4 is detected by compute capability, not a server name.
+assert fast(g(80000,"12.0"),"fast-auto")["name"]=="fast-int4"
+assert fast(g(80000,"12.0"),"fast-mxfp8")["precision"]=="mxfp8"
+try:
+    fast(g(79000,"9.0"),"fast-mxfp8")
+except ValueError:
+    pass
+else:
+    raise AssertionError("MXFP8 trial is restricted to Blackwell.")
+# A live Python kernel retries transient frontend failures, but no endless waits.
+retry_func=next(node for node in ast.walk(start_tree) if isinstance(node,ast.FunctionDef) and node.name=="_get_colab_proxy")
+class FakeOutput:
+    def __init__(self,fail_count):
+        self.fail_count=fail_count
+        self.calls=0
+    def eval_js(self,script,timeout_sec):
+        self.calls+=1
+        assert timeout_sec==15
+        if self.calls<=self.fail_count:
+            raise RuntimeError("await connected: disconnected")
+        return samples[-1]
+class FakeTime:
+    @staticmethod
+    def sleep(seconds):
+        assert seconds in (2,4)
+retry_ns={"USE_WEB_UI":True,"PORT":23765,"output":FakeOutput(2),"time":FakeTime(),"_validated_colab_proxy":validate}
+exec(compile(ast.Module(body=[retry_func],type_ignores=[]),"<colab-retry>","exec"),retry_ns)
+assert retry_ns["_get_colab_proxy"]()==validate(samples[-1])
+assert retry_ns["output"].calls==3
+retry_ns["output"]=FakeOutput(5)
+assert retry_ns["_get_colab_proxy"]()==(None,None)
+assert retry_ns["output"].calls==3
+print("OK: G4 profile gates and bounded frontend disconnect recovery.")
