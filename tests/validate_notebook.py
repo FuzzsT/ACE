@@ -258,7 +258,7 @@ for source in (start_text,v3_text):
     ok,state,ns=scenario(False,False,True,same_host=True)
     assert not ok and state["stop"]==0
     ok,state,ns=scenario(False,False,True,fail=True)
-    assert not ok and state["stop"]==1 and state["start"]==1
+    assert not ok and state["stop"]==1 and state["start"]==1 and ns["ENV"]["ACEMUSIC_ALLOWED_HOSTS"]=="old.proxy.colab.dev"
 assert "ACE_Music_OneClick_V3.ipynb" in (Path(__file__).resolve().parents[1]/".github/workflows/validate.yml").read_text()
 assert "ACE_Music_OneClick_V3.ipynb" in (Path(__file__).resolve().parents[1]/"README.md").read_text()
 print("OK: 14 behavioral cases across both notebooks; exact host, no duplicate restart, busy-service guard, V3 CI path and README.")
@@ -333,3 +333,33 @@ ast.parse(v4_text,filename="private-gateway-v4")
 assert "ACE COLAB V4" in v4_text and "USE_PRIVATE_GATEWAY = True" in v4_text
 assert normalized_one_click(v3_text).replace('print("ACE COLAB V4 — PRIVATE GATEWAY | LOCAL SHEETSAGE2 | FAST RESTART",flush=True)','') == "\n".join(line for line in v4_text.splitlines() if not line.startswith("#@title") and not line.startswith('print("ACE COLAB V4'))
 print("OK: actual HTTP relay Host mismatch fixed by private bootstrap; cross-origin and unpinned requests rejected, cookies/tokens stripped; V4 snapshot.")
+
+# Launch report and failed restart rollback are local, bounded and do not expose credentials.
+report_names={"_write_launch_report","_report_update","_report_stage","_report_proxy"}
+report_nodes=[node for node in ast.parse(start_text).body if isinstance(node,ast.FunctionDef) and node.name in report_names]
+with tempfile.TemporaryDirectory() as td:
+    path=Path(td)/"launch-report.json"
+    ns={"ACE_REPORT_LOCK":threading.RLock(),"ACE_REPORT_PATH":path,
+        "ACE_REPORT":{"schema":1,"stages":[],"proxy":{}},"json":json}
+    exec(compile(ast.Module(body=report_nodes,type_ignores=[]),"<launch-report>","exec"),ns)
+    ns["_report_update"]("gpu",{"name":"synthetic T4","cap":"7.5"})
+    for i in range(90): ns["_report_stage"]("setup",float(i),0)
+    ns["_report_proxy"](mode="private_gateway",browser_bootstrap=True,browser_relay_html_200=True)
+    data=json.loads(path.read_text())
+    assert len(data["stages"])==80 and data["stages"][0]["seconds"]==10
+    assert data["proxy"]["browser_relay_html_200"] is True
+    assert "http" not in path.read_text().lower()
+    assert "token" not in path.read_text().lower()
+# Check actual idle predicate, including malformed/incomplete status.
+idle=next(node for node in ast.walk(start_tree) if isinstance(node,ast.FunctionDef) and node.name=="_ace_idle_for_proxy_restart")
+state={"readiness":"ready","busy":False,"current":None,"running":[],"queued":[]}
+idle_ns={"_ace_api":lambda path:state}
+exec(compile(ast.Module(body=[idle],type_ignores=[]),"<idle>", "exec"),idle_ns)
+assert idle_ns["_ace_idle_for_proxy_restart"]() is True
+for key,value in (("readiness","loading"),("busy",True),("current","song"),("running",["song"]),("queued",["song"])):
+    copy=state.copy();copy[key]=value
+    idle_ns["_ace_api"]=lambda path,copy=copy:copy
+    assert idle_ns["_ace_idle_for_proxy_restart"]() is False
+idle_ns["_ace_api"]=lambda path:{}
+assert idle_ns["_ace_idle_for_proxy_restart"]() is False
+print("OK: rollback after failed restart, 80-stage bounded launch report, seven idle predicate cases.")
