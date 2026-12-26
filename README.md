@@ -1,0 +1,39 @@
+# ACE Music Flash — Colab AIO
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_Colab.ipynb)
+
+**[Uruchom notebook w Google Colab](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_Colab.ipynb)**
+
+Niezależna integracja z [ACE Music V1 Flash](https://github.com/ACE-Music/ACE-Music-V1-Flash), nie fork zawierający wagi. Notebook pobiera najnowsze stabilne wydanie z GitHub, klonuje odpowiadający mu tag, sprawdza SHA256 natywnej paczki Linux i instaluje oficjalne środowisko uv (bez zmieniania Pythona Colab). Następnie pobiera tylko wymagane checkpointy. W dniu przygotowania aktualne wydanie upstream to v0.4.1.
+
+## Start
+
+1. Otwórz notebook i ustaw **GPU** w typie środowiska wykonawczego (T4, L4, A100, H100 zgodnie z dostępnością).
+2. Uruchom komórki 1–4 (konfiguracja, klon/CLI, modele, start). Za pierwszym razem instalacja i pobieranie mogą potrwać. Model i runtime potrzebują kilkudziesięciu GB wolnego miejsca.
+3. W komórce 5 wpisz własny opis muzyki, opcjonalne oryginalne słowa, długość, format i seed, po czym uruchom. Plik i odtwarzacz pojawią się w notebooku.
+4. Opcjonalnie zapisz modele/wyniki na własnym Google Drive, uruchom benchmark lub udostępniony przez Colab panel WWW (tylko jeśli warunki sesji na to pozwalają). Nie wykorzystujemy publicznych tuneli.
+5. Zatrzymaj usługę, aby zwolnić GPU. Pliki w `/content` znikną po usunięciu sesji.
+
+## Profile
+
+| GPU / pamięć dostępna | Profil | Strategia |
+|---|---|---|
+| T4 / Turing SM75, <16 GiB wolne | safe-int4 | LM INT4, przed Ampere vLLM FP16, staged, low VRAM, half decoder, jeden utwór |
+| L4 / A10 / inne z 16–<24 GiB wolne | balanced-int8 | LM INT8, streaming |
+| A100 / H100 / inne SM80+ z ≥24 GiB wolne | high-bf16 | LM BF16, streaming |
+
+To **konserwatywne profile startowe**, nie zmierzony benchmark ani obietnica zgodności każdej wersji sterownika/vLLM. Przed Ampere wykorzystany jest upstreamowy przełącznik `ACEMUSIC_VLLM_DTYPE=float16`. Nie zmieniamy sprzętowych ograniczeń CUDA. Obsługa SM75 wymaga wersji vLLM/PyTorch, która rzeczywiście wspiera T4; przy błędzie notebook zachowuje log i nie udaje sukcesu. Tryb staged oddziela generowanie tokenów i syntezę audio. Jeśli profil wyższy faktycznie wyczerpie pamięć, można przejść na safe-int4. Wagi DiT i dekodera nie są kwantyzowane jak LM.
+
+### Dodatki
+
+- opcjonalna DSpark (nie na safe-int4), oficjalny encoder audio i SheetSage2/MERT;
+- profil wydajności i logi instalacji, uruchamiania i generacji;
+- zapis FLAC/WAV/MP3/OGG/M4A/Opus oraz opcjonalna partytura;
+- brak płatnego API, automatycznego zakupu kredytów lub uploadu prywatnego materiału;
+- manifest tagu, commitu, SHA256 paczki i profilu do odtwarzalności.
+
+Instalacja modeli zależy od dostępności Hugging Face / ModelScope i licencji wag. Używaj oryginalnych promptów i tekstów albo materiałów, które masz prawo przetwarzać.
+
+## Źródła i licencje
+
+Kod upstream [Apache-2.0](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE); wagi [ACE Music V1 Flash Community License](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE), a modele dodatkowe mają oddzielne ograniczenia. Notebook nie redystrybuuje wag ani binariów. [Instalacja i GPU](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md) · [CLI](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/skills/acemusic/references/cli.md) · [profile sprzętowe](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/skills/acemusic/references/service.md).
