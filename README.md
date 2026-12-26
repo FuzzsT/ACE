@@ -57,3 +57,7 @@ Instalacja modeli zależy od dostępności Hugging Face / ModelScope i licencji 
 ## Źródła i licencje
 
 Kod upstream [Apache-2.0](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE); wagi [ACE Music V1 Flash Community License](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE), a modele dodatkowe mają oddzielne ograniczenia. Notebook nie redystrybuuje wag ani binariów. [Instalacja i GPU](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md) · [CLI](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/skills/acemusic/references/cli.md) · [profile sprzętowe](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/skills/acemusic/references/service.md).
+
+### Diagnostyka Colab: `Host not allowed`
+
+ACE chroni API przez weryfikację Host/Origin. One Click pobiera prywatny URL z oficjalnego `google.colab.kernel.proxyPort`, dopuszcza wyłącznie dokładny host tej sesji przez [`ACEMUSIC_ALLOWED_HOSTS`](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/v0.4.1/docs/API.md) i sprawdza jego odpowiedź na `/api/identity` przed pokazaniem panelu. Jeśli stary serwer blokuje ten host, START może ponownie uruchomić wyłącznie bezczynną usługę. Nie stosujemy wildcardów, publicznych tuneli ani wyłączania weryfikacji Origin. Jeżeli Colab lub przeglądarka nie udostępnią prawidłowej domeny, korzystaj z notebookowego formularza AIO.
