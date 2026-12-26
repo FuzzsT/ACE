@@ -198,3 +198,14 @@ assert "--sheetsage2" not in ast.unparse(prep)
 assert "addon-sheetsage2-register" in start_text
 assert 'response.status==200 and "text/html"' in start_text
 print("OK: local SheetSage2 venv, preserved Drive sentinel, cached reuse, optional failure independence and HTML verification.")
+
+# Versioned recovery URL is a verified snapshot of the fixed One Click cell.
+v3=json.loads((root/"ACE_Music_OneClick_V3.ipynb").read_text())
+v3_code=[c for c in v3["cells"] if c["cell_type"]=="code"]
+assert len(v3_code)==1 and not v3_code[0]["outputs"]
+v3_text="".join(v3_code[0]["source"])
+ast.parse(v3_text,filename="recovery-v3")
+assert "ACE COLAB V3" in v3_text and "sheetsage2-runtime" in v3_text and '".colab.dev"' in v3_text
+assert "inny format domeny proxy" not in v3_text
+assert "setup --sheetsage2" not in ast.unparse(prep)
+print("OK: V3 recovery notebook has the local add-on and dynamic proxy fixes.")
