@@ -54,3 +54,26 @@ assert "google.colab.kernel.proxyPort" in start_text and "serve_kernel_port_as_i
 assert "prepare(profile,WITH_DSPARK)" in start_text and "_show_ace()" in start_text
 assert "ACE_Music_OneClick.ipynb" in (root/"README.md").read_text()
 print("OK: single START cell parses, setup/start and private proxy link are present.")
+
+# Verify the real One Click policy separately (it intentionally differs from quality auto).
+fast_func=next(node for node in ast.walk(start_tree) if isinstance(node,ast.FunctionDef) and node.name=="choose_profile")
+fast_space={}
+exec(compile(ast.Module(body=[fast_func],type_ignores=[]),"<one-click-profile>","exec"),fast_space)
+fast=fast_space["choose_profile"]
+assert fast(g(15000,"7.5"),"fast-auto")["name"]=="stream-int4"
+assert fast(g(10000,"7.5"),"fast-auto")["name"]=="safe-int4"
+assert fast(g(22000,"8.9"),"fast-auto")["name"]=="fast-int4"
+assert fast(g(39000,"8.0"),"fast-auto")["precision"]=="int4"
+assert fast(g(79000,"9.0"),"fast-fp8")["precision"]=="fp8"
+assert fast(g(22000,"8.9"),"fast-fp8")["precision"]=="fp8"
+assert fast(g(39000,"8.0"),"auto")["precision"]=="bf16"
+for card,mode in [(g(39000,"8.0"),"fast-fp8"),(g(15000,"7.5"),"fast-fp8"),(g(10000,"8.9"),"fast-fp8"),(g(15000,"7.5"),"fast-int4")]:
+    try:
+        fast(card,mode)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"Must reject {mode} on {card}")
+assert "VLLM_CACHE_ROOT" in start_text and "save_compile_cache(profile)" in start_text
+assert "PERSIST_MODELS = True" in start_text and "PERSIST_COMPILE_CACHE = True" in start_text
+print("OK: 11 Fast Auto/FP8 policy cases and persistent model/compiler cache wiring.")
