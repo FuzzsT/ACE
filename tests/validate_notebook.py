@@ -41,3 +41,16 @@ else:
     raise AssertionError("T4 must reject high-bf16")
 assert "https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_Colab.ipynb" in (root/"README.md").read_text()
 print(f"OK: {len(code)} Python cells compile via AST; 7 GPU policy cases; Colab link.")
+
+# Verify independent one-click launcher (no GPU or network needed).
+one=json.loads((root/"ACE_Music_OneClick.ipynb").read_text())
+assert one["metadata"]["accelerator"]=="GPU"
+start_cells=[c for c in one["cells"] if c["cell_type"]=="code"]
+assert len(start_cells)==1
+start_text="".join(start_cells[0]["source"])
+start_tree=ast.parse(start_text,filename="one-click")
+assert start_cells[0]["execution_count"] is None and not start_cells[0]["outputs"]
+assert "google.colab.kernel.proxyPort" in start_text and "serve_kernel_port_as_iframe" in start_text
+assert "prepare(profile,WITH_DSPARK)" in start_text and "_show_ace()" in start_text
+assert "ACE_Music_OneClick.ipynb" in (root/"README.md").read_text()
+print("OK: single START cell parses, setup/start and private proxy link are present.")
