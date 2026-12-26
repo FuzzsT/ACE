@@ -4,6 +4,7 @@ on:
     paths:
       - 'ACE_Music_Colab.ipynb'
       - 'ACE_Music_OneClick.ipynb'
+      - 'ACE_Music_OneClick_V3.ipynb'
       - 'README.md'
       - 'tests/**'
       - '.github/workflows/validate.yml'
