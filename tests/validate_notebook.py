@@ -209,3 +209,56 @@ assert "ACE COLAB V3" in v3_text and "sheetsage2-runtime" in v3_text and '".cola
 assert "inny format domeny proxy" not in v3_text
 assert "setup --sheetsage2" not in ast.unparse(prep)
 print("OK: V3 recovery notebook has the local add-on and dynamic proxy fixes.")
+
+# Exercise the exact V3 and legacy notebook recovery function using fake services.
+# They must remain identical except the banner/title.
+def normalized_one_click(text):
+    return "\n".join(line for line in text.splitlines()
+                       if not line.startswith("#@title") and not line.startswith('print("ACE COLAB V3'))
+assert normalized_one_click(start_text)==normalized_one_click(v3_text)
+for source in (start_text,v3_text):
+    tree=ast.parse(source)
+    func=next(node for node in ast.walk(tree) if isinstance(node,ast.FunctionDef) and node.name=="_refresh_proxy_if_needed")
+    test_code=compile(ast.Module(body=[func],type_ignores=[]),"<proxy-refresh>","exec")
+    class Clock:
+        @staticmethod
+        def monotonic(): return 123
+    def scenario(old_ok,new_ok,idle,force=False,same_host=False,fail=False):
+        first="old.proxy.colab.dev"
+        second=first if same_host else "new.proxy.colab.dev"
+        state={"allowed":set([first] if old_ok else []) | set([second] if new_ok else []),"refresh":0,"stop":0,"start":0}
+        env={"ACEMUSIC_ALLOWED_HOSTS":first}
+        def fetch():
+            state["refresh"]+=1
+            return "https://"+second+"/",second
+        def stop():
+            state["stop"]+=1
+        def start(profile,drafter):
+            state["start"]+=1
+            if fail:return 1
+            state["allowed"].add(env["ACEMUSIC_ALLOWED_HOSTS"])
+            return 0
+        ns={"PROXY_URL":"https://"+first+"/","PROXY_HOST":first,"PROXY_CHECK_TIME":0,
+            "ENV":env,"profile":{"name":"fast-int4"},"WITH_DSPARK":False,
+            "_proxy_allowed":lambda host:host in state["allowed"],"_get_colab_proxy":fetch,
+            "stop_ace":stop,"start":start,"_ace_idle_for_proxy_restart":lambda:idle,"time":Clock()}
+        exec(test_code,ns)
+        ok=ns["_refresh_proxy_if_needed"](force)
+        return ok,state,ns
+    ok,state,ns=scenario(True,False,True)
+    assert ok and state["refresh"]==0 and state["stop"]==0
+    ok,state,ns=scenario(False,True,True)
+    assert ok and state["refresh"]==1 and state["stop"]==0 and ns["PROXY_HOST"]=="new.proxy.colab.dev"
+    ok,state,ns=scenario(False,False,False)
+    assert not ok and state["stop"]==0
+    ok,state,ns=scenario(False,False,True)
+    assert ok and state["stop"]==1 and state["start"]==1 and ns["ENV"]["ACEMUSIC_ALLOWED_HOSTS"]=="new.proxy.colab.dev"
+    ok,state,ns=scenario(True,False,True,force=True)
+    assert ok and state["refresh"]==1 and state["stop"]==1
+    ok,state,ns=scenario(False,False,True,same_host=True)
+    assert not ok and state["stop"]==0
+    ok,state,ns=scenario(False,False,True,fail=True)
+    assert not ok and state["stop"]==1 and state["start"]==1
+assert "ACE_Music_OneClick_V3.ipynb" in (Path(__file__).resolve().parents[1]/".github/workflows/validate.yml").read_text()
+assert "ACE_Music_OneClick_V3.ipynb" in (Path(__file__).resolve().parents[1]/"README.md").read_text()
+print("OK: 14 behavioral cases across both notebooks; exact host, no duplicate restart, busy-service guard, V3 CI path and README.")
