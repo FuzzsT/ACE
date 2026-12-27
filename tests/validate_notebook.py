@@ -613,3 +613,63 @@ with tempfile.TemporaryDirectory() as td:
     assert first==cache_ns["cache_stamp"](tar,root)
     file.write_bytes(b"new-cache");assert first!=cache_ns["cache_stamp"](tar,root)
 print("OK: actual optional batch success and fallback, cache stamp change detection.")
+
+
+# Dual-device gateway slots preserve independent Host pins and live tabs.
+from types import SimpleNamespace
+names={"_remote_slot","_gateway_reusable","_show_private_gateway"}
+nodes=[n for n in start_tree.body if isinstance(n,ast.FunctionDef) and n.name in names]
+opened=[]
+class FakeServer:
+    def __init__(self):
+        self.server_port=25000+len(opened)
+        self.closed=False
+        opened.append(self)
+    def fileno(self): return -1 if self.closed else 8
+    def shutdown(self): self.closed=True
+    def server_close(self): self.closed=True
+def make_gateway(port,reporter=None,studio_assets=None):
+    server=FakeServer()
+    return server,{"host":None,"origin":None,"root_url":None,"verified":False},"/unique-"+str(server.server_port)
+fail=[False]
+overrides={}
+def provider(port):
+    if fail[0]:return None,None
+    host=overrides.get(port,f"session-{port}.colab.googleusercontent.com")
+    return "https://"+host+"/",host
+ns={"USE_PRIVATE_GATEWAY":True,"ALLOW_REMOTE":True,"REMOTE_DEVICE_SLOT":"primary","PORT":23765,
+    "PATCH_STUDIO_UI":False,"SHOW_INLINE_PANEL":False,"Path":Path,"json":json,"urlsplit":urlsplit,"urlunsplit":urlunsplit,
+    "html":__import__("html"),"display":lambda *a:None,"HTML":lambda x:x,
+    "_make_private_gateway":make_gateway,"_get_colab_proxy":provider,"_report_proxy":lambda **k:None}
+exec(compile(ast.Module(body=nodes,type_ignores=[]),"<two-device-gateway>","exec"),ns)
+select=ns["_remote_slot"]
+assert select(True,"secondary",True)=="secondary" and select(False,"primary",True)=="primary"
+for args in ((False,"secondary",True),(True,"primary",False),(True,"other",True)):
+    try:select(*args)
+    except ValueError:pass
+    else:raise AssertionError("Invalid remote slot accepted")
+show=ns["_show_private_gateway"]
+assert show()
+primary=ns["ACE_GATEWAY_SLOTS"]["primary"]["server"]
+ns["REMOTE_DEVICE_SLOT"]="secondary"
+assert show()
+secondary=ns["ACE_GATEWAY_SLOTS"]["secondary"]["server"]
+assert primary is not secondary and not primary.closed and not secondary.closed
+assert show() and ns["ACE_GATEWAY_SLOTS"]["secondary"]["server"] is secondary
+# Changed provider mapping replaces only selected slot.
+overrides[secondary.server_port]="changed.colab.dev"
+assert show()
+assert secondary.closed and not primary.closed
+second2=ns["ACE_GATEWAY_SLOTS"]["secondary"]["server"]
+# No private link on a failed reconnect: previous verified slot persists.
+fail[0]=True
+assert not show() and not second2.closed and not primary.closed
+fail[0]=False
+ns["ALLOW_REMOTE"]=False;ns["REMOTE_DEVICE_SLOT"]="primary"
+assert show()
+assert second2.closed and not primary.closed and set(ns["ACE_GATEWAY_SLOTS"])=={"primary"}
+# Verify secondary START branch cannot start a second worker or mount Drive.
+branch=next(n for n in start_tree.body if isinstance(n,ast.If) and isinstance(n.test,ast.Name) and n.test.id=="SECONDARY_ONLY" and n.orelse)
+calls={n.func.id for b in branch.body for n in ast.walk(b) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name)}
+assert "_show_ace" in calls and not ({"prepare","_connect_drive","start","stop_ace"} & calls)
+print("OK: 2 private gateway slots, no second installation, independent reconnect, no lost first gateway, opt-out closure.")
