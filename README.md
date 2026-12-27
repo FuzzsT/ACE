@@ -105,3 +105,7 @@ Nie podajemy obietnicy skrócenia faktycznej generacji bez benchmarku GPU. Profi
 - Ograniczony cache pierwszych 90 s ukończonego utworu i porcjowane renderowanie PCM; cache jest tylko w pamięci karty, nie na Dysku.
 - `HOT_MODEL_COPY=True` opcjonalnie przenosi zweryfikowane wagi na szybszy dysk bieżącego runtime; pierwsza kopia kosztuje czas i wymaga miejsca. Link Studio jest pokazywany przed zapisem archiwum kompilacji.
 - [Extended bez AI — własne nagranie i ręcznie wskazany fragment](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Audio_Extend.ipynb) to niezależna edycja CPU, bez zmiany gatunku i tempa.
+
+## V4.7 — szybki odsłuch zaimportowanego audio
+
+Import jest przechowywany przez ACE jako stereo PCM 48 kHz; oryginalny MP3 nie jest przechowywany. Wcześniejszy odtwarzacz prosił worker o znormalizowane porcje PCM, co mogło długo trwać. Nowa funkcja strumieniuje istniejące próbki w prywatnej bramce bez ponownego renderowania; pełny modelowy edytor pozostaje dostępny. Rozszerzenie WAV powtarza wyłącznie ręcznie wskazany fragment dostarczonego audio. Nie jest coverem ani generacją. Uprawnienia i ochrona Host pozostają bez zmian. [Porównanie plików i osobny edytor](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Audio_Extend.ipynb).

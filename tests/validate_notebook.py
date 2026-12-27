@@ -292,7 +292,7 @@ import ipaddress
 from urllib.parse import urlsplit,urlunsplit
 test_tree=ast.parse(v3_text)
 gateway_defs=[node for node in test_tree.body if isinstance(node,ast.FunctionDef)
-              and node.name in ("_gateway_host","_make_private_gateway","_read_gateway_chunks","_studio_asset_response","_studio_patches","_gateway_timeout","_gateway_reusable","_batch_download_options","_is_model_progress","_ace_runtime_sample")]
+              and node.name in ("_gateway_host","_make_private_gateway","_read_gateway_chunks","_studio_asset_response","_studio_patches","_gateway_timeout","_gateway_reusable","_batch_download_options","_is_model_progress","_ace_runtime_sample","_ace_wave_header","_ace_audio_ranges","_ace_audio_http_range","_ace_audio_bytes","_ace_upload_source")]
 gateway_ns={"re":re,"urlsplit":urlsplit,"BaseHTTPRequestHandler":BaseHTTPRequestHandler,
             "ThreadingHTTPServer":ThreadingHTTPServer,"http":http,"threading":threading,
             "secrets":secrets,"hmac":hmac,"ipaddress":ipaddress,"json":json,"tempfile":tempfile,"time":__import__("time"),"subprocess":__import__("subprocess"),"os":__import__("os"),"Path":Path}
@@ -735,3 +735,54 @@ edit_nb=json.loads((Path(__file__).resolve().parents[1]/'ACE_Audio_Extend.ipynb'
 for cell in edit_nb['cells']:
     if cell['cell_type']=='code': ast.parse(''.join(cell['source']))
 print('OK: independent local audio editing notebook parses.')
+
+
+# Real private HTTP direct preview on synthetic bytes (not a generated song).
+import struct
+uid="a"*32
+other="b"*32
+class FakeUpload(BaseHTTPRequestHandler):
+    def log_message(self,*args):pass
+    def do_GET(self):
+        ident=self.path.rsplit("/",1)[-1]
+        data=json.dumps({"id":ident,"status":"complete","options":{"upload":"synthetic.wav"} if ident==uid else {}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length",str(len(data)))
+        self.end_headers();self.wfile.write(data)
+with tempfile.TemporaryDirectory() as td:
+    raw=Path(td); (raw/uid).mkdir(); (raw/other).mkdir()
+    source=bytes([0])*384+bytes([1])*384+bytes([2])*384
+    (raw/uid/"audio.f32").write_bytes(source); (raw/other/"audio.f32").write_bytes(source)
+    gateway_ns["OUT"]=raw
+    backend=ThreadingHTTPServer(("127.0.0.1",0),FakeUpload)
+    threading.Thread(target=backend.serve_forever,daemon=True).start()
+    relay,state,probe=gateway_ns["_make_private_gateway"](backend.server_port)
+    state["origin"]="https://dynamic.public.prod.r.colab.dev";state["root_url"]=state["origin"]+"/"
+    base="/__ace_upload_audio/"+uid
+    try:
+        assert ask("GET",base+"/preview")[0]==403
+        assert ask("GET",probe)[0]==303
+        status,wav=ask("GET",base+"/preview")
+        assert status==200 and wav[:4]==b"RIFF" and wav[8:12]==b"WAVE"
+        assert struct.unpack_from("<I",wav,4)[0]==len(wav)-8
+        assert wav[56:]==source
+        assert ask("GET",base+"/preview",headers={"Range":"bytes=50-65"})==(206,wav[50:66])
+        assert response_headers["Content-Range"]==f"bytes 50-65/{len(wav)}"
+        assert ask("GET",base+"/preview",headers={"Range":"bytes=-8"})==(206,wav[-8:])
+        assert ask("GET",base+"/preview",headers={"Range":"bytes=999999-"})[0]==416
+        assert ask("HEAD",base+"/preview")== (200,b"")
+        status,extended=ask("GET",base+"/extended?start_ms=1&end_ms=2&repeats=2")
+        assert status==200 and extended[56:]==source[:768]+source[384:768]*2+source[768:]
+        assert response_headers["Content-Disposition"]=='attachment; filename="ACE-extended.wav"'
+        assert ask("GET",base+"/extended?start_ms=1&end_ms=9&repeats=2")[0]==400
+        assert ask("GET",base+"/extended?start_ms=1&end_ms=2&repeats=17")[0]==400
+        assert ask("GET","/__ace_upload_audio/"+other+"/preview")[0]==404
+        assert ask("GET",base+"/preview",headers={"Sec-Fetch-Site":"cross-site"})[0]==403
+        assert ask("GET",base+"/preview",host="other.relay.internal")[0]==403
+        assert ask("GET",base+"/preview",headers={"Origin":"https://elsewhere.test"})[0]==403
+        (raw/uid/"audio.f32").unlink();(raw/uid/"audio.f32").symlink_to(raw/other/"audio.f32")
+        assert ask("GET",base+"/preview")[0]==404
+    finally:
+        relay.shutdown();relay.server_close();backend.shutdown();backend.server_close()
+        gateway_ns.pop("OUT")
+print("OK: authenticated upload-only WAV streaming, byte ranges including header, exact repeated source frames, invalid edits and symlink refusal.")
