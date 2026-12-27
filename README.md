@@ -97,3 +97,11 @@ Nie podajemy obietnicy skrócenia faktycznej generacji bez benchmarku GPU. Profi
 ### V4.5 — two devices via the private Colab relay
 
 `ALLOW_REMOTE=True` allows two **separate private Colab relay slots** (primary/secondary) in the same live Python kernel. It is not a public share URL. Select primary on the first device. On the second device, sign in with the same account and attach the notebook to the same already-running eligible Colab runtime; select secondary and START. A fresh private link is created (or reused for that slot), independent host bootstrap/Origin validation remains in place. If no ACE instance is present in that kernel, secondary START prints the issue and does not install or launch another GPU service. It never mounts Drive or restarts ACE. Each slot is reused only when the official relay URL matches; unsuccessful relay initialization leaves the old slot active. Switching to `ALLOW_REMOTE=False` with primary closes the second bridge. Colab's authentication, session, and plan limitations still apply. The private link alone does not grant access on another account/device; no public tunnels, no bypass. Colab browser access from two physical devices has not been live-tested.
+
+## V4.6 — Live GPU, czas generowania i responsywność
+
+- Pasek statusu: oddzielny ETA etapu i szacunek czasu pozostałego audio wyłącznie po mierzalnym postępie, aktualny odczyt GPU/RAM i ostrzeżenie o braku postępu. Stary `Free memory` w Runtime pozostaje pomiarem startowym.
+- Lokalne MP3/WAV trafiają do Library, nie do pliku ustawień JSON. Cover nadal jest nową interpretacją.
+- Ograniczony cache pierwszych 90 s ukończonego utworu i porcjowane renderowanie PCM; cache jest tylko w pamięci karty, nie na Dysku.
+- `HOT_MODEL_COPY=True` opcjonalnie przenosi zweryfikowane wagi na szybszy dysk bieżącego runtime; pierwsza kopia kosztuje czas i wymaga miejsca. Link Studio jest pokazywany przed zapisem archiwum kompilacji.
+- [Extended bez AI — własne nagranie i ręcznie wskazany fragment](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Audio_Extend.ipynb) to niezależna edycja CPU, bez zmiany gatunku i tempa.
