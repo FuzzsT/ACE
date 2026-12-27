@@ -61,7 +61,8 @@ fast_func=next(node for node in ast.walk(start_tree) if isinstance(node,ast.Func
 fast_space={}
 exec(compile(ast.Module(body=[fast_func],type_ignores=[]),"<one-click-profile>","exec"),fast_space)
 fast=fast_space["choose_profile"]
-assert fast(g(15000,"7.5"),"fast-auto")["name"]=="stream-int4"
+assert fast(g(15000,"7.5"),"fast-auto")["name"]=="safe-int4"
+assert fast(g(15000,"7.5"),"stream-int4")["name"]=="stream-int4"
 assert fast(g(10000,"7.5"),"fast-auto")["name"]=="safe-int4"
 assert fast(g(22000,"8.9"),"fast-auto")["name"]=="fast-int4"
 assert fast(g(39000,"8.0"),"fast-auto")["precision"]=="int4"
@@ -291,7 +292,7 @@ import ipaddress
 from urllib.parse import urlsplit,urlunsplit
 test_tree=ast.parse(v3_text)
 gateway_defs=[node for node in test_tree.body if isinstance(node,ast.FunctionDef)
-              and node.name in ("_gateway_host","_make_private_gateway","_read_gateway_chunks")]
+              and node.name in ("_gateway_host","_make_private_gateway","_read_gateway_chunks","_studio_asset_response","_studio_patches")]
 gateway_ns={"re":re,"urlsplit":urlsplit,"BaseHTTPRequestHandler":BaseHTTPRequestHandler,
             "ThreadingHTTPServer":ThreadingHTTPServer,"http":http,"threading":threading,
             "secrets":secrets,"hmac":hmac,"ipaddress":ipaddress,"json":json,"tempfile":tempfile}
@@ -312,6 +313,8 @@ class FakeACE(BaseHTTPRequestHandler):
             valid=valid and normalized.get("x-filename")=="original%20demo.flac" and normalized.get("x-workspace")=="demo%20space"
         partial=(self.path=="/audio-demo" and seen.get("Range")=="bytes=0-2")
         data=b"abc" if valid and partial else (b"<html>ACE</html>" if valid else b"Host not allowed")
+        if valid and self.path=="/app.js":data=b"original-js"
+        if valid and self.path=="/visuals-tab.js":data=b"changed-js!"
         self.send_response(206 if valid and partial else (200 if valid else 403))
         if valid and partial:self.send_header("Content-Range","bytes 0-2/9")
         self.send_header("Content-Type","text/html")
@@ -321,7 +324,8 @@ class FakeACE(BaseHTTPRequestHandler):
     do_GET=do_POST=do_HEAD=answer
 backend=ThreadingHTTPServer(("127.0.0.1",0),FakeACE)
 bus=threading.Thread(target=backend.serve_forever,daemon=True);bus.start()
-relay,state,probe=gateway_ns["_make_private_gateway"](backend.server_port)
+relay,state,probe=gateway_ns["_make_private_gateway"](backend.server_port,studio_assets={
+    "/app.js":(b"original-js",b"patched-longer-js"),"/visuals-tab.js":(b"original-js",b"unused")})
 state["origin"]="https://dynamic.public.prod.r.colab.dev"
 state["root_url"]=state["origin"]+"/"
 response_headers={}
@@ -354,12 +358,15 @@ try:
     assert ask("GET","/audio-demo",headers={"Range":"bytes=0-2"})==(206,b"abc")
     assert response_headers.get("Content-Range")=="bytes 0-2/9"
     assert ask("HEAD","/")== (200,b"")
+    assert ask("GET","/app.js",headers={"If-None-Match":"old"})==(200,b"patched-longer-js")
+    assert response_headers["Content-Length"]==str(len(b"patched-longer-js")) and response_headers["Cache-Control"]=="no-store"
+    assert ask("GET","/visuals-tab.js")== (200,b"changed-js!")
     backend.shutdown();backend.server_close()
     assert ask("GET","/")[0]==502
 finally:
     relay.shutdown();relay.server_close()
     backend.shutdown();backend.server_close()
-assert len(observed)==7
+assert len(observed)==9
 v4=json.loads((Path(__file__).resolve().parents[1]/"ACE_Music_OneClick_V4.ipynb").read_text())
 v4_text="".join(next(c for c in v4["cells"] if c["cell_type"]=="code")["source"])
 ast.parse(v4_text,filename="private-gateway-v4")
@@ -513,3 +520,39 @@ assert start_text.count("drive.mount(")==1
 assert start_text.index("_show_ace()",start_text.index('print("ACE już działa w tej sesji.')) < start_text.index("shared,drive_status=_connect_drive",start_text.index('print("ACE już działa w tej sesji.'))
 assert 'gateway_ready=True,browser_bootstrap=False' in start_text
 print("OK: Drive mount failure, fake mount rejection, local/required modes, write permission failure, disconnect, cancellation, live panel first and gateway status.")
+
+# Stability-first T4 and complete-ready default; explicit restart is idle-gated.
+assert "RESTART_SAFE_PROFILE = False" in start_text
+assert "GENERATOR_FIRST = False" in start_text and "SHOW_INLINE_PANEL = False" in start_text
+assert 'ENV.update(ACEMUSIC_PINNED_RAM_GIB="0",ACEMUSIC_PIN_ENCODERS="0")' in start_text
+assert 'ENV["ACEMUSIC_AUDIO_IPC"]="fused"' in start_text
+assert 'if RESTART_SAFE_PROFILE and _ace_identity():\n    if not _ace_idle_for_proxy_restart():' in start_text
+assert start_text.index("sheet_registered=register_sheet_when_idle(sheet_runtime) if sheet_runtime else False") < start_text.index("if not PANEL_SHOWN:",start_text.index("sheet_registered=register_sheet_when_idle(sheet_runtime) if sheet_runtime else False"))
+assert "ace_diagnostics(show_logs=True)" in start_text
+
+# Source gate: no patch on unknown release or missing exact anchors.
+with tempfile.TemporaryDirectory() as td:
+    source=Path(td); web=source/"src"/"web"; web.mkdir(parents=True)
+    (web/"app.js").write_text("different release")
+    assert gateway_ns["_studio_patches"](source,"v0.4.2")=={}
+    assert gateway_ns["_studio_patches"](source,"v9.9.9")=={}
+print("OK: byte-matched asset relay, no-cache headers, unknown-source passthrough, stable T4 and SheetSage readiness order.")
+
+# Exercise positive and negative patch construction from the precise release anchors.
+patch_fn=next(n for n in gateway_defs if n.name=="_studio_patches")
+spec_node=next(n for n in patch_fn.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="specs" for t in n.targets))
+specs=ast.literal_eval(spec_node.value)
+with tempfile.TemporaryDirectory() as td:
+    source=Path(td); web=source/"src"/"web"; web.mkdir(parents=True)
+    for name,pairs in specs.items():
+        (web/name).write_text("\n".join(before for before,_ in pairs))
+    assets=gateway_ns["_studio_patches"](source,"v0.4.2")
+    assert set(assets)=={"/app.js","/visuals-tab.js"}
+    for name,pairs in specs.items():
+        old,new=assets["/"+name]
+        assert old==(web/name).read_bytes() and old!=new
+        assert all(after.encode() in new for _,after in pairs)
+    (web/"visuals-tab.js").write_text("unknown source")
+    assert set(gateway_ns["_studio_patches"](source,"v0.4.2"))=={"/app.js"}
+    assert gateway_ns["_studio_patches"](source,"v0.4.3")=={}
+print("OK: positive exact release anchors, incompatible asset isolated and newer release left untouched.")
