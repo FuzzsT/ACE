@@ -71,3 +71,7 @@ ACE chroni API przez weryfikację Host/Origin. One Click pobiera prywatny URL z 
 ### V4.1 – odporność na błędy Google Drive
 
 Gdy wystąpi `ValueError: mount failed`, domyślne `DRIVE_MODE=auto` kontynuuje na SSD Colab. `local` pomija montowanie całkowicie, `required` wymaga udanego montowania i zapisu. `DRIVE_TIMEOUT_SECONDS=45` ogranicza próbę montowania (autoryzacja może potrwać dłużej). Sprawdzamy rzeczywisty mount i możliwość zapisu dla każdego katalogu. Nie kasujemy plików z Dysku. Aktywna usługa najpierw pokaże panel, a potem spróbuje zapisać istniejące modele. Pliki lokalne znikają po usunięciu runtime; kolejne START w tej samej sesji mogą je wykorzystać. `launch-report.json` zawiera sekcję `storage` oraz znacznik `gateway_ready`. [Problemy z Drive w FAQ Colab](https://research.google.com/colaboratory/faq.html#drive-timeout).
+
+### V4.2 – credential propagation
+
+Błąd `MessageError: Error: credential propagation was unsuccessful` jest błędem autoryzacji frontendu Colab, a nie GPU. W `DRIVE_MODE=auto` wszystkie zwykłe wyjątki opcjonalnego montowania i dostępu do katalogów przechodzą na SSD; ręczne przerwanie nadal przerywa start. Kolejne START w tej samej sesji pomijają znaną nieudaną autoryzację, chyba że ustawisz `RETRY_DRIVE_AUTH=True` lub ręcznie zamontujesz Drive. `local` nadal całkowicie pomija próbę. `required` sygnalizuje brak trwałego magazynu. [Implementacja MessageError](https://github.com/googlecolab/colabtools/blob/main/google/colab/_message.py).
