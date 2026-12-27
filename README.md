@@ -29,7 +29,7 @@ Niezależna integracja z [ACE Music V1 Flash](https://github.com/ACE-Music/ACE-M
 
 ## Colab Fast Auto — test wydajności
 
-One Click domyślnie wybiera **fast-auto**: bezpieczny INT4 staged na T4/SM75, pełny INT4 streaming na SM80+ przy ≥16 GiB; przy mniejszej pamięci safe-int4 staged. Na L4/H100 można ręcznie wypróbować **fast-fp8** (SM89+, ≥16 GiB wolnego VRAM); to eksperyment, nie zmierzony zysk. A100 nie ma natywnego FP8. **high-bf16** pozostaje wyborem precyzji, a **auto** zachowuje dotychczasowe profile. DSpark jest opcjonalny i nie jest włączany w ciasnej pamięci. 
+One Click domyślnie wybiera **fast-auto**: GPU-first INT4 staged na SM75+ z ≥13 GiB wolnego VRAM (T4 i inne karty poniżej 16 GiB), pełny INT4 streaming na SM80+ przy ≥16 GiB; przy mniejszej pamięci profile oszczędne. Na L4/H100 można ręcznie wypróbować **fast-fp8** (SM89+, ≥16 GiB wolnego VRAM); to eksperyment, nie zmierzony zysk. A100 nie ma natywnego FP8. **high-bf16** pozostaje wyborem precyzji, a **auto** zachowuje dotychczasowe profile. DSpark jest opcjonalny i nie jest włączany w ciasnej pamięci. 
 
 Oficjalny [benchmark ACE v0.4.1](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/v0.4.1/docs/RESULTS.md) dla A100 40 GB, INT4, bez partytury, raportuje 39,3 s dla utworu o średniej długości 198 s; to wynik upstream na jego sprzęcie, nie wynik Colab. W Studio → Performance profile można porównać tryby na otrzymanym GPU. Nie wymuszamy FlashAttention, TensorRT, TF32 na T4 ani nie instalujemy niezgodnych wersji CUDA. Dodatkowe modele encoder/SheetSage2 nie przyspieszają generowania; wyłącz je, jeśli nie są potrzebne i brakuje miejsca. Zachowujemy cache na prywatnym Dysku, a zmiana profilu/GPU może oznaczać nowy warmup.
 
@@ -37,7 +37,8 @@ Oficjalny [benchmark ACE v0.4.1](https://github.com/ACE-Music/ACE-Music-V1-Flash
 
 | GPU / pamięć dostępna | Profil | Strategia |
 |---|---|---|
-| T4 / Turing SM75, <16 GiB wolne | safe-int4 | LM INT4, przed Ampere vLLM FP16, staged, low VRAM, half decoder, jeden utwór |
+| T4 / SM75+ z ≥13 GiB wolnego | gpu-first-int4 | LM INT4 staged, DiT i dekoder GPU-resident podczas audio, tylko enkodery tekstu parkowane |
+| T4 / SM75, <13 GiB wolne | safe-int4 | LM INT4 FP16 staged, low VRAM i półprecyzyjny dekoder |
 | ≥12 GiB wolne, test ręczny | stream-int4 | LM INT4, niskie VRAM, streaming; wynik porównaj z staged |
 | L4 / A10 / inne z 16–<24 GiB wolne | balanced-int8 | LM INT8, streaming |
 | A100 / H100 / inne SM80+ z ≥24 GiB wolne | high-bf16 | LM BF16, streaming |
@@ -78,7 +79,7 @@ Błąd `MessageError: Error: credential propagation was unsuccessful` jest błę
 
 ### V4.3 – stabilność generowania i Studio
 
-- Domyślny `fast-auto` wybiera na T4/starszym SM75 INT4 staged (LM i audio kolejno) z wyłączonymi dodatkowymi przypiętymi buforami RAM. Przy większym GPU nadal korzysta z szybkich profili. Ręczny `stream-int4` pozostaje dostępny po udanym teście. To ograniczenie ryzyka, nie potwierdzona diagnoza crashu. `model worker exited: None` oznacza EOF bez ustalonego jeszcze kodu zakończenia procesu.
+- Od V4.8 domyślny `fast-auto` wybiera na T4 z ≥13 GiB wolnego VRAM GPU-first staged bez wymuszonych kopii pinned DiT i dekodera; starszy `safe-int4` pozostaje opcją awaryjną z niskim VRAM. Przy większym GPU nadal korzysta z szybkich profili. Ręczny `stream-int4` pozostaje dostępny po udanym teście. To ograniczenie ryzyka, nie potwierdzona diagnoza crashu. `model worker exited: None` oznacza EOF bez ustalonego jeszcze kodu zakończenia procesu.
 - Przy awarii w działającej sesji zaznacz `RESTART_SAFE_PROFILE=True` i uruchom START, tylko gdy usługa jest bezczynna. Nie kasuje modeli ani automatycznie nie ponawia utworu. Następnie odznacz, aby dalej używać szybkiego wznowienia. Przy braku miejsca w /dev/shm low-VRAM używa upstreamowego IPC fused zamiast SHM.
 - Domyślnie instalacja i rejestracja SheetSage2 odbywa się przed pokazaniem Studio. Można włączyć `GENERATOR_FIRST=True` dla wcześniejszego panelu; wtedy istniejące okno instalacji należy zamknąć/odświeżyć po komunikacie o gotowości. Dodatki pozostają opcjonalne.
 - Domyślnie jedna osobna karta Studio, bez równoległego iframe. Visuals: wybierz ukończony lub zatrzymany utwór z listy albo przeciągnij jego kartę wewnątrz tego samego Studio. Dla oficjalnego v0.4.2 prywatna bramka stosuje dwie wąskie poprawki JS tylko gdy odpowiedź jest identyczna bajtowo z odpowiednim plikiem z repozytorium upstream: stabilna lista utworów, walidowane przeciąganie wewnętrzne, czytelny status generacji ze świeżością odczytu. Inne wydania i inne pliki są nietknięte. `PATCH_STUDIO_UI=False` wyłącza poprawki. Raport `proxy.studio_visuals_patched` / `studio_status_patched` potwierdza faktyczne zastosowanie w przeglądarce, nie test wizualny.
@@ -109,3 +110,7 @@ Nie podajemy obietnicy skrócenia faktycznej generacji bez benchmarku GPU. Profi
 ## V4.7 — szybki odsłuch zaimportowanego audio
 
 Import jest przechowywany przez ACE jako stereo PCM 48 kHz; oryginalny MP3 nie jest przechowywany. Wcześniejszy odtwarzacz prosił worker o znormalizowane porcje PCM, co mogło długo trwać. Nowa funkcja strumieniuje istniejące próbki w prywatnej bramce bez ponownego renderowania; pełny modelowy edytor pozostaje dostępny. Rozszerzenie WAV powtarza wyłącznie ręcznie wskazany fragment dostarczonego audio. Nie jest coverem ani generacją. Uprawnienia i ochrona Host pozostają bez zmian. [Porównanie plików i osobny edytor](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Audio_Extend.ipynb).
+
+## V4.8 — GPU-first INT4
+
+Na podstawie kodu upstream v0.4.2: `LOW_VRAM=1` ogranicza audio do 4 GiB i wymusza `take_turns()`, który tworzy przypięte kopie DiT/dekodera w RAM niezależnie od limitu pinned RAM. Nowy `gpu-first-int4` (SM75+, ≥13 GiB wolnego VRAM) utrzymuje DiT i dekoder na GPU podczas etapu audio (`LOW_VRAM=0`), parkuje jedynie enkodery tekstowe w mapowanych plikach (`PARK_ENCODERS=1`, `PIN_ENCODERS=0`), zachowuje staged LM/INT4 i FP16 na T4. `fast-auto` wybiera go na odpowiednich kartach, bez sztucznego rezerwowania VRAM. `RESTART_SELECTED_PROFILE=True` aktualizuje tylko bezczynną usługę. Gdy wersja upstream nie jest zweryfikowana albo start wykryje rzeczywisty błąd pamięci, wraca do `safe-int4`. W Studio widać rzeczywiste próbki obciążenia GPU, szczyt VRAM i rozróżnienie anonimowej RAM od cache plików. Efekt wydajności wymaga pomiaru na żywo, nie jest gwarantowany.
