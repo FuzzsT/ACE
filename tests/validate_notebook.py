@@ -61,7 +61,7 @@ fast_func=next(node for node in ast.walk(start_tree) if isinstance(node,ast.Func
 fast_space={}
 exec(compile(ast.Module(body=[fast_func],type_ignores=[]),"<one-click-profile>","exec"),fast_space)
 fast=fast_space["choose_profile"]
-assert fast(g(15000,"7.5"),"fast-auto")["name"]=="safe-int4"
+assert fast(g(15000,"7.5"),"fast-auto")=={"name":"gpu-first-int4","precision":"int4","staged":True,"low":False,"dtype":"float16"}
 assert fast(g(15000,"7.5"),"stream-int4")["name"]=="stream-int4"
 assert fast(g(10000,"7.5"),"fast-auto")["name"]=="safe-int4"
 assert fast(g(22000,"8.9"),"fast-auto")["name"]=="fast-int4"
@@ -292,7 +292,7 @@ import ipaddress
 from urllib.parse import urlsplit,urlunsplit
 test_tree=ast.parse(v3_text)
 gateway_defs=[node for node in test_tree.body if isinstance(node,ast.FunctionDef)
-              and node.name in ("_gateway_host","_make_private_gateway","_read_gateway_chunks","_studio_asset_response","_studio_patches","_gateway_timeout","_gateway_reusable","_batch_download_options","_is_model_progress","_ace_runtime_sample","_ace_wave_header","_ace_audio_ranges","_ace_audio_http_range","_ace_audio_bytes","_ace_upload_source")]
+              and node.name in ("_gateway_host","_make_private_gateway","_read_gateway_chunks","_studio_asset_response","_studio_patches","_gateway_timeout","_gateway_reusable","_batch_download_options","_is_model_progress","_ace_runtime_sample","_ace_ram_breakdown","_gpu_first_supported","_ace_wave_header","_ace_audio_ranges","_ace_audio_http_range","_ace_audio_bytes","_ace_upload_source")]
 gateway_ns={"re":re,"urlsplit":urlsplit,"BaseHTTPRequestHandler":BaseHTTPRequestHandler,
             "ThreadingHTTPServer":ThreadingHTTPServer,"http":http,"threading":threading,
             "secrets":secrets,"hmac":hmac,"ipaddress":ipaddress,"json":json,"tempfile":tempfile,"time":__import__("time"),"subprocess":__import__("subprocess"),"os":__import__("os"),"Path":Path}
@@ -542,7 +542,7 @@ assert "RESTART_SAFE_PROFILE = False" in start_text
 assert "GENERATOR_FIRST = False" in start_text and "SHOW_INLINE_PANEL = False" in start_text
 assert 'ENV.update(ACEMUSIC_PINNED_RAM_GIB="0",ACEMUSIC_PIN_ENCODERS="0")' in start_text
 assert 'ENV["ACEMUSIC_AUDIO_IPC"]="fused"' in start_text
-assert 'if RESTART_SAFE_PROFILE and _ace_identity():\n    if not _ace_idle_for_proxy_restart():' in start_text
+assert 'if (RESTART_SAFE_PROFILE or RESTART_SELECTED_PROFILE) and _ace_identity():\n    if not _ace_idle_for_proxy_restart():' in start_text
 assert start_text.index("sheet_registered=register_sheet_when_idle(sheet_runtime) if sheet_runtime else False") < start_text.index("if not PANEL_SHOWN:",start_text.index("sheet_registered=register_sheet_when_idle(sheet_runtime) if sheet_runtime else False"))
 assert "ace_diagnostics(show_logs=True)" in start_text
 
@@ -786,3 +786,44 @@ with tempfile.TemporaryDirectory() as td:
         relay.shutdown();relay.server_close();backend.shutdown();backend.server_close()
         gateway_ns.pop("OUT")
 print("OK: authenticated upload-only WAV streaming, byte ranges including header, exact repeated source frames, invalid edits and symlink refusal.")
+
+
+# GPU-first policy: resident audio and staged LM, without the low-VRAM
+# worker's forced pinned copies. No CUDA allocations in this test.
+assert fast(g(14*1024,"7.5"),"fast-auto")["name"]=="gpu-first-int4"
+assert fast(g(13*1024,"8.6"),"fast-auto")["name"]=="gpu-first-int4"
+assert fast(g(13*1024-1,"7.5"),"fast-auto")["name"]=="safe-int4"
+assert fast(g(15*1024,"7.0"),"fast-auto")["name"]=="safe-int4"
+assert fast(g(20*1024,"8.9"),"fast-auto")["name"]=="fast-int4"
+for card in [g(12*1024,"7.5"),g(15*1024,"7.0"),g(15*1024,"unknown")]:
+    try:fast(card,"gpu-first-int4")
+    except ValueError:pass
+    else:raise AssertionError("GPU-first must reject insufficient/unsupported GPU")
+apply_fn=next(n for n in ast.walk(start_tree) if isinstance(n,ast.FunctionDef) and n.name=="apply_profile")
+env={"ACEMUSIC_LOW_VRAM":"1","ACEMUSIC_SPLIT_VOCAB":"1","ACEMUSIC_AUDIO_VRAM_GIB":"4"}
+class FakeDisk:
+    @staticmethod
+    def disk_usage(path):return SimpleNamespace(free=16*1024*1024)
+ns={"ENV":env,"shutil":FakeDisk,"COMPILE_MODE":"upstream-auto"}
+exec(compile(ast.Module(body=[apply_fn],type_ignores=[]),"<profile-env>","exec"),ns)
+ns["apply_profile"](fast(g(15000,"7.5"),"gpu-first-int4"))
+assert env["ACEMUSIC_LOW_VRAM"]=="0" and env["ACEMUSIC_PARK_ENCODERS"]=="1"
+assert env["ACEMUSIC_PIN_ENCODERS"]=="0" and env["ACEMUSIC_PINNED_RAM_GIB"]=="0"
+assert env["ACEMUSIC_SPLIT_VOCAB"]=="0" and env["ACEMUSIC_DECODER_HALF"]=="1"
+assert env["ACEMUSIC_VLLM_DTYPE"]=="float16" and env["ACEMUSIC_COMPILE"]=="0"
+assert "ACEMUSIC_AUDIO_VRAM_GIB" not in env and env["ACEMUSIC_AUDIO_IPC"]=="fused"
+ns["apply_profile"](fast(g(15000,"7.5"),"safe-int4"))
+assert env["ACEMUSIC_LOW_VRAM"]=="1" and env["ACEMUSIC_SPLIT_VOCAB"]=="1" and "ACEMUSIC_PARK_ENCODERS" not in env
+with tempfile.TemporaryDirectory() as td:
+    source=Path(td); p=source/"acemusic/backend/pytorch";p.mkdir(parents=True)
+    (p/"dit.py").write_text("ACEMUSIC_PARK_ENCODERS ACEMUSIC_PIN_ENCODERS")
+    (p/"worker.py").write_text("ACEMUSIC_LOW_VRAM take_turns(dit, decoder, device)")
+    assert gateway_ns["_gpu_first_supported"](source,"v0.4.2")
+    assert not gateway_ns["_gpu_first_supported"](source,"v0.4.3")
+    (p/"dit.py").unlink()
+    assert not gateway_ns["_gpu_first_supported"](source,"v0.4.2")
+stats=gateway_ns["_ace_ram_breakdown"]()
+assert isinstance(stats,dict) and all(type(v) is int and v>=0 for v in stats.values())
+assert "RESTART_SELECTED_PROFILE = False" in start_text
+assert 'if SECONDARY_ONLY and (RESTART_SAFE_PROFILE or RESTART_SELECTED_PROFILE):' in start_text
+print("OK: GPU-first staged resident flags, threshold and architecture limits, safe fallback environment, exact upstream gate, RAM diagnostics.")
