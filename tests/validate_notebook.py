@@ -731,7 +731,7 @@ assert.equal(acePCMGet("a"),null);assert.equal(acePCMGet("b")[0],1);
 subprocess.run(["node","-e",js],check=True)
 print("OK: live telemetry host boundary, ETA with stage reset and stale data, audio upload routing, bounded PCM cache copies and eviction.")
 
-edit_nb=json.loads((root/'ACE_Audio_Extend.ipynb').read_text())
+edit_nb=json.loads((Path(__file__).resolve().parents[1]/'ACE_Audio_Extend.ipynb').read_text())
 for cell in edit_nb['cells']:
     if cell['cell_type']=='code': ast.parse(''.join(cell['source']))
 print('OK: independent local audio editing notebook parses.')
