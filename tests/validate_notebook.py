@@ -537,3 +537,22 @@ with tempfile.TemporaryDirectory() as td:
     assert gateway_ns["_studio_patches"](source,"v0.4.2")=={}
     assert gateway_ns["_studio_patches"](source,"v9.9.9")=={}
 print("OK: byte-matched asset relay, no-cache headers, unknown-source passthrough, stable T4 and SheetSage readiness order.")
+
+# Exercise positive and negative patch construction from the precise release anchors.
+patch_fn=next(n for n in gateway_defs if n.name=="_studio_patches")
+spec_node=next(n for n in patch_fn.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="specs" for t in n.targets))
+specs=ast.literal_eval(spec_node.value)
+with tempfile.TemporaryDirectory() as td:
+    source=Path(td); web=source/"src"/"web"; web.mkdir(parents=True)
+    for name,pairs in specs.items():
+        (web/name).write_text("\n".join(before for before,_ in pairs))
+    assets=gateway_ns["_studio_patches"](source,"v0.4.2")
+    assert set(assets)=={"/app.js","/visuals-tab.js"}
+    for name,pairs in specs.items():
+        old,new=assets["/"+name]
+        assert old==(web/name).read_bytes() and old!=new
+        assert all(after.encode() in new for _,after in pairs)
+    (web/"visuals-tab.js").write_text("unknown source")
+    assert set(gateway_ns["_studio_patches"](source,"v0.4.2"))=={"/app.js"}
+    assert gateway_ns["_studio_patches"](source,"v0.4.3")=={}
+print("OK: positive exact release anchors, incompatible asset isolated and newer release left untouched.")
