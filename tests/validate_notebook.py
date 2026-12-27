@@ -292,7 +292,7 @@ import ipaddress
 from urllib.parse import urlsplit,urlunsplit
 test_tree=ast.parse(v3_text)
 gateway_defs=[node for node in test_tree.body if isinstance(node,ast.FunctionDef)
-              and node.name in ("_gateway_host","_make_private_gateway","_read_gateway_chunks","_studio_asset_response","_studio_patches")]
+              and node.name in ("_gateway_host","_make_private_gateway","_read_gateway_chunks","_studio_asset_response","_studio_patches","_gateway_timeout","_gateway_reusable","_batch_download_options","_is_model_progress")]
 gateway_ns={"re":re,"urlsplit":urlsplit,"BaseHTTPRequestHandler":BaseHTTPRequestHandler,
             "ThreadingHTTPServer":ThreadingHTTPServer,"http":http,"threading":threading,
             "secrets":secrets,"hmac":hmac,"ipaddress":ipaddress,"json":json,"tempfile":tempfile}
@@ -424,7 +424,7 @@ print("OK: documented upload headers forwarded, Range/206 seek, HEAD and unavail
 
 # Generator-first order and deferred addon registration when the service is busy.
 assert start_text.index("PANEL_SHOWN=True") < start_text.index('sheet_runtime=install_sheet_runtime(profile)',start_text.index("PANEL_SHOWN=True"))
-assert 'sheet_runtime=None if GENERATOR_FIRST else install_sheet_runtime(profile)' in start_text
+assert 'sheet_runtime=None if GENERATOR_FIRST else install_sheet_runtime(profile,weights_verified=' in start_text
 assert "PROBE_SHEETSAGE2_CUDA = False" in start_text
 assert 'raise RuntimeError("ACE jest zajęte; nie zatrzymuję usługi ani nie uruchamiam drugiej kopii.")' in start_text
 register=next(node for node in ast.walk(start_tree) if isinstance(node,ast.FunctionDef) and node.name=="register_sheet_when_idle")
@@ -556,3 +556,60 @@ with tempfile.TemporaryDirectory() as td:
     assert set(gateway_ns["_studio_patches"](source,"v0.4.2"))=={"/app.js"}
     assert gateway_ns["_studio_patches"](source,"v0.4.3")=={}
 print("OK: positive exact release anchors, incompatible asset isolated and newer release left untouched.")
+
+
+# Performance behavior, without GPU or external network.
+batch_opts=gateway_ns["_batch_download_options"]
+assert batch_opts("v0.4.2",True,True,True,False)==["--audio-encoder","--sheetsage2"]
+assert batch_opts("v0.4.2",True,True,True,True)==["--audio-encoder"]
+assert batch_opts("v0.4.2",False,True,True,False)==[]
+assert batch_opts("v0.4.3",True,True,True,False)==[]
+assert batch_opts("v0.4.2",True,False,True,False)==["--sheetsage2"]
+assert batch_opts("v0.4.2",True,False,False,False)==[]
+progress=gateway_ns["_is_model_progress"]
+assert progress(" 88.7%  3.22 / 3.63 GiB  110.8 MiB/s checking lm/model.safetensors")
+assert progress("\x1b[K 0.0%  0.00 / 1.81 GiB 0.0 MiB/s")
+assert not progress("ERROR 99.0% failed") and not progress("Waiting for model loading")
+timeout=gateway_ns["_gateway_timeout"]
+assert timeout("GET","/api/sessions/"+"c"*32+"/events")==20
+assert timeout("GET","/api/info")==20 and timeout("POST","/api/info")==600
+assert timeout("GET","/api/audio/long-generation")==600
+reuse=gateway_ns["_gateway_reusable"]
+server=SimpleNamespace(fileno=lambda:7)
+meta={"server":server,"target_port":12345,"signature":"patch","state":{"root_url":"https://synthetic.colab.dev/"},"probe":"/nonce"}
+assert reuse(server,meta,12345,"patch")
+assert not reuse(server,meta,12346,"patch") and not reuse(server,meta,12345,"new")
+server.fileno=lambda:-1
+assert not reuse(server,meta,12345,"patch")
+assert "Cache kompilacji bez zmian" in start_text
+assert "download-batch-" in start_text and "download-plan-" not in start_text
+print("OK: combined model verification option, no false reuse after failed batch, bounded status polls, progress log classifier and same-session gateway reuse.")
+
+# Test the actual prepare function: failed optional batch never marks extras ready.
+prepare_fn=next(n for n in ast.walk(start_tree) if isinstance(n,ast.FunctionDef) and n.name=="prepare")
+calls=[]
+fail_batch=[False]
+def fake_logged(args,name,env,check=True):
+    calls.append((list(args),name,check))
+    return 1 if fail_batch[0] and name.startswith("download-batch-") else 0
+prepare_ns={"ace_args":lambda action,p:[action,p["name"]],"logged":fake_logged,"ENV":{},
+            "_batch_download_options":batch_opts,"tag":"v0.4.2","BATCH_MODEL_DOWNLOADS":True,
+            "INSTALL_AUDIO_ENCODER":True,"INSTALL_SHEETSAGE2":True,"GENERATOR_FIRST":False}
+exec(compile(ast.Module(body=[prepare_fn],type_ignores=[]),"<batch-prepare>","exec"),prepare_ns)
+assert prepare_ns["prepare"]({"name":"fixture"})==frozenset(["--audio-encoder","--sheetsage2"])
+assert [name for _,name,_ in calls]==["setup-fixture","download-batch-fixture"]
+calls.clear();fail_batch[0]=True
+assert prepare_ns["prepare"]({"name":"fixture"})==frozenset()
+assert [name for _,name,_ in calls]==["setup-fixture","download-batch-fixture","download-fixture"]
+# Fingerprinting is only a skip-copy decision, not a replacement for upstream validation.
+cache_defs=[n for n in ast.walk(start_tree) if isinstance(n,ast.FunctionDef) and n.name in ("cache_fingerprint","cache_stamp")]
+cache_ns={"hashlib":__import__("hashlib"),"json":json}
+exec(compile(ast.Module(body=cache_defs,type_ignores=[]),"<cache-fingerprint>","exec"),cache_ns)
+with tempfile.TemporaryDirectory() as td:
+    root=Path(td); (root/"vllm").mkdir()
+    file=root/"vllm"/"fixture"; file.write_bytes(b"cache")
+    tar=root/"private.tar";tar.write_bytes(b"archive")
+    first=cache_ns["cache_stamp"](tar,root)
+    assert first==cache_ns["cache_stamp"](tar,root)
+    file.write_bytes(b"new-cache");assert first!=cache_ns["cache_stamp"](tar,root)
+print("OK: actual optional batch success and fallback, cache stamp change detection.")
