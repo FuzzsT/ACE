@@ -563,13 +563,13 @@ with tempfile.TemporaryDirectory() as td:
     for name,pairs in specs.items():
         (web/name).write_text("\n".join(before for before,_ in pairs))
     assets=gateway_ns["_studio_patches"](source,"v0.4.2")
-    assert set(assets)=={"/app.js","/visuals-tab.js","/player.js"}
+    assert set(assets)=={"/"+name for name in specs}
     for name,pairs in specs.items():
         old,new=assets["/"+name]
         assert old==(web/name).read_bytes() and old!=new
         assert all(after.encode() in new for _,after in pairs)
     (web/"visuals-tab.js").write_text("unknown source")
-    assert set(gateway_ns["_studio_patches"](source,"v0.4.2"))=={"/app.js","/player.js"}
+    assert set(gateway_ns["_studio_patches"](source,"v0.4.2"))=={"/"+name for name in specs if name!="visuals-tab.js"}
     assert gateway_ns["_studio_patches"](source,"v0.4.3")=={}
 print("OK: positive exact release anchors, incompatible asset isolated and newer release left untouched.")
 
@@ -827,3 +827,45 @@ assert isinstance(stats,dict) and all(type(v) is int and v>=0 for v in stats.val
 assert "RESTART_SELECTED_PROFILE = False" in start_text
 assert 'if SECONDARY_ONLY and (RESTART_SAFE_PROFILE or RESTART_SELECTED_PROFILE):' in start_text
 print("OK: GPU-first staged resident flags, threshold and architecture limits, safe fallback environment, exact upstream gate, RAM diagnostics.")
+
+# Rhythm-aware visualizer behavior using the real patched functions and synthetic accents.
+ball_anchor = specs["visuals-data.js"][0][1]
+ball_js = 'function ballHits({notes, strength, perSecond, beat, phase, drift, duration, melody}) {\n' + ball_anchor
+# Isolate core timing selection for Node tests; use exact patched fragment.
+ball_js += 'return kept.map(({time,pitch})=>({time,pitch}));\n}'
+editing = specs["visuals-edit.js"][0][1].replace("export function ", "function ")
+camera = specs["visuals-edit.js"][1][1]
+rhythm_js = r"""
+const assert=require("node:assert/strict");
+const driftAt=()=>0, clamp=(x,l,h)=>Math.max(l,Math.min(h,x)), SHORTEST=.4,
+groupOf={ball:"real",rhythm:"music",fflow:"flash"}, ENDING={id:"fneon"}, newId=()=>"test";
+""" + ball_js + editing + r"""
+function cameraCuts(song,clip,start,end,short=true) {
+const shotLength=Math.max(short?6:11,song.beat*(short?8:16)),cuts=[];
+""" + camera + r"""
+return cuts;
+}
+const strength=new Float32Array(1500);
+for(const [f,v] of [[151,.4],[154,.9],[318,.82],[505,.74]])strength[f]=v;
+const song={perSecond:50,beat:.5,phase:.1,duration:30,drift:[],strength,
+notes:[{time:3.01,pitch:55}],sections:[0,8,16,24],melody:new Float32Array(60)};
+const hits=ballHits(song);
+assert(hits.some(h=>Math.abs(h.time-3.08)<.02));
+assert(!hits.some(h=>Math.abs(h.time-3.02)<.02));
+assert(hits.some(h=>Math.abs(h.time-6.36)<.02));
+assert(hits.every((h,i)=>!i||h.time>hits[i-1].time));
+assert(ballHits({...song,duration:.08,strength:new Float32Array(4),notes:null}).length>0);
+const picks=["ball","rhythm"], clips=planClips(song,picks,{from:0,to:30});
+assert(clips.length>song.sections.length);
+assert.deepEqual(new Set(clips.map(c=>c.theme)), new Set(picks));
+assert(clips.every((c,i)=>!i||c.time>clips[i-1].time));
+const c=cameraCuts(song,{theme:"ball",shot:2,hard:true},0,14.4);
+assert.equal(c[0].hard,true);assert.equal(c[0].shot,2);
+assert.equal(c.at(-1).end,14.4);
+assert(c.every((cut,i)=>!i||cut.time===c[i-1].end));
+const ending=planClips({...song,duration:60,sections:[0,20,40,58]},["fflow"],{from:0,to:60});
+assert.equal(ending.at(-1).theme,"fneon");
+assert(ending.every((x,i)=>!i||x.time>ending[i-1].time));
+"""
+subprocess.run(["node","-e",rhythm_js],check=True)
+print("OK: strongest actual onsets win, written notes do not mask attacks, silent/short audio fallback, diverse clips and continuous camera cuts.")
