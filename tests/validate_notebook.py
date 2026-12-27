@@ -427,3 +427,67 @@ register_ns={"ours":lambda:True,"_ace_idle_for_proxy_restart":lambda:False,
 exec(compile(ast.Module(body=[register],type_ignores=[]),"<defer-addon>","exec"),register_ns)
 assert register_ns["register_sheet_when_idle"](Path("/local-sheet"),wait_seconds=0) is False
 print("OK: generator-first SheetSage sequencing, busy registration defer, marker hash and legacy marker migration.")
+
+
+# Mount failure must not block START or write into a fake Drive directory.
+import sys
+import os
+from unittest.mock import patch
+names={"_drive_available","_connect_drive","_storage_paths","_report_storage"}
+nodes=[n for n in start_tree.body if isinstance(n,ast.FunctionDef) and n.name in names]
+with tempfile.TemporaryDirectory() as td:
+    mount=Path(td)/"drive"
+    local=Path(td)/"local"
+    (mount/"MyDrive").mkdir(parents=True)
+    calls=[]
+    mounted=[False]
+    def fail_mount(*args,**kwargs):
+        calls.append(kwargs)
+        raise ValueError("mount failed")
+    fake_drive=SimpleNamespace(mount=fail_mount)
+    fake_os=SimpleNamespace(path=SimpleNamespace(ismount=lambda p:mounted[0]))
+    reports={}
+    ns={"Path":Path,"os":fake_os,"tempfile":tempfile,"_report_update":lambda k,v:reports.update({k:v})}
+    exec(compile(ast.Module(body=nodes,type_ignores=[]),"<drive-recovery>","exec"),ns)
+    connect=ns["_connect_drive"]; storage=ns["_storage_paths"]
+    with patch.dict(sys.modules,{"google":SimpleNamespace(colab=SimpleNamespace(drive=fake_drive)),
+                                 "google.colab":SimpleNamespace(drive=fake_drive)}):
+        assert connect(True,"local",45,mount)==(None,"disabled") and not calls
+        assert connect(False,"auto",45,mount)==(None,"disabled") and not calls
+        shared,status=connect(True,"auto",45,mount)
+        assert shared is None and status=="fallback" and len(calls)==1
+        assert calls[0]=={"force_remount":False,"timeout_ms":45000}
+        assert not (mount/"MyDrive"/"ACE-Flash").exists()
+        paths=storage(local,shared,True,True,True,"auto")
+        assert paths=={"models":local/"models","outputs":local/"songs","cache":None}
+        ns["_report_storage"](status,paths,shared)
+        assert reports["storage"]=={"drive":"fallback","models_persistent":False,"outputs_persistent":False,"cache_persistent":False}
+        try:
+            connect(True,"required",45,mount)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Required Drive must not silently fall back")
+        fake_drive.mount=lambda *a,**kw:None
+        assert connect(True,"auto",45,mount)==(None,"fallback")
+        mounted[0]=True
+        shared,status=connect(True,"auto",45,mount)
+        assert shared==mount/"MyDrive"/"ACE-Flash" and status=="mounted"
+        paths=storage(local,shared,True,False,True,"auto")
+        assert paths=={"models":shared/"models","outputs":local/"songs","cache":shared/"compiled-cache"}
+        assert not list(shared.rglob(".ace-write-test-*"))
+        with patch.object(tempfile,"NamedTemporaryFile",side_effect=OSError("read-only")):
+            assert storage(local,shared,True,True,True,"auto")=={"models":local/"models","outputs":local/"songs","cache":None}
+        mounted[0]=False
+        assert storage(local,shared,True,True,True,"auto")["cache"] is None
+        fake_drive.mount=lambda *a,**kw:(_ for _ in ()).throw(KeyboardInterrupt())
+        try:
+            connect(True,"auto",45,mount)
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("User cancellation must propagate")
+assert start_text.count("drive.mount(")==1
+assert start_text.index("_show_ace()",start_text.index('print("ACE już działa w tej sesji.')) < start_text.index("shared,drive_status=_connect_drive",start_text.index('print("ACE już działa w tej sesji.'))
+assert 'gateway_ready=True,browser_bootstrap=False' in start_text
+print("OK: Drive mount failure, fake mount rejection, local/required modes, write permission failure, disconnect, cancellation, live panel first and gateway status.")
