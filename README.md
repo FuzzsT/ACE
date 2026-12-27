@@ -4,7 +4,7 @@
 
 **[ONE CLICK V4 — START + URL strony](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_OneClick_V4.ipynb)** · [Zaawansowany notebook AIO](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_Colab.ipynb)
 
-### One Click V3 (interfejs WWW)
+### One Click V4 (interfejs WWW)
 Wybierz GPU i uruchom jedyną komórkę START. Po instalacji notebook pokazuje prywatny adres ACE z proxy Colab i panel osadzony (nowa karta może zwrócić 403 wskutek ograniczeń przeglądarki). Jeśli ACE już działa, ponowne START pokazuje istniejący panel bez restartu.
 
 **Fast restart:** `PERSIST_MODELS` i `PERSIST_COMPILE_CACHE` są domyślnie włączone w One Click. Za pierwszym razem zezwól na montowanie prywatnego Google Drive i zapewnij miejsce na modele (ok. 12 GiB dla INT4 ze sprawdzonego odczytu) oraz dodatkowy cache. Wagi są zachowywane w `MyDrive/ACE-Flash/models`; archiwum kompilacji vLLM/TorchInductor jest zapisywane po pomyślnym starcie i odtwarzane lokalnie przy zgodnym profilu, wersji i GPU. Nie udostępniaj tego folderu obcym (cache zawiera kod wykonywalny). Zależności i rozgrzewkę nadal może być trzeba wykonać, a inny GPU/driver/wersja może wymusić ponowną kompilację. Przy braku miejsca wyłącz odpowiednią opcję. Nie jest to gwarancja określonego czasu startu. Web UI używaj tylko w uprawnionym środowisku, np. planie Colab z dodatnim saldem compute units. W bezpłatnej sesji zarządzanej korzystaj z formularzy AIO, zgodnie z [FAQ Colab](https://research.google.com/colaboratory/faq.html).
@@ -64,6 +64,10 @@ ACE chroni API przez weryfikację Host/Origin. One Click pobiera prywatny URL z 
 
 **Odświeżanie proxy V3:** po dłuższej rozgrzewce lub nieudanym lokalnym teście Host/API/HTML notebook pobiera aktualny URL przez oficjalne Colab proxyPort. Jeśli nowy host wymaga zmiany, ponownie uruchamia wyłącznie bezczynną usługę i sprawdza odpowiedź, zachowując istniejące modele. Jeśli trwa generowanie, nie przerywa utworu. Lokalny test HTTP nie jest potwierdzeniem działania przeglądarki.
 
-[Notebook One Click – zgodność wsteczna](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_OneClick.ipynb). Zalecana ścieżka pozostaje V3.
+[Notebook One Click – zgodność wsteczna](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_OneClick.ipynb). Zalecana ścieżka pozostaje V4.
 
 **V4 Private Gateway:** Colab może przekazać inny Host niż adres widoczny w przeglądarce. Domyślna prywatna bramka wiąże tylko 127.0.0.1, pobiera losowy port z systemu, uzyskuje jego adres z Colab i potwierdza faktyczny Host przy pierwszym otwarciu linku z nieprzewidywalnym identyfikatorem. Do ACE przesyła wyłącznie żądania loopback, zachowując kontrolę pochodzenia dla POST i nie przekazując ciasteczek/tokenów Colab. Bez publicznych tuneli i bez restartu modeli. Nie publikuj adresu sesji. [V3 – zgodność wsteczna](https://colab.research.google.com/github/FuzzsT/ACE/blob/main/ACE_Music_OneClick_V3.ipynb).
+
+### V4.1 – odporność na błędy Google Drive
+
+Gdy wystąpi `ValueError: mount failed`, domyślne `DRIVE_MODE=auto` kontynuuje na SSD Colab. `local` pomija montowanie całkowicie, `required` wymaga udanego montowania i zapisu. `DRIVE_TIMEOUT_SECONDS=45` ogranicza próbę montowania (autoryzacja może potrwać dłużej). Sprawdzamy rzeczywisty mount i możliwość zapisu dla każdego katalogu. Nie kasujemy plików z Dysku. Aktywna usługa najpierw pokaże panel, a potem spróbuje zapisać istniejące modele. Pliki lokalne znikają po usunięciu runtime; kolejne START w tej samej sesji mogą je wykorzystać. `launch-report.json` zawiera sekcję `storage` oraz znacznik `gateway_ready`. [Problemy z Drive w FAQ Colab](https://research.google.com/colaboratory/faq.html#drive-timeout).
