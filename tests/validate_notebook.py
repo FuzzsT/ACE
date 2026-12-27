@@ -292,10 +292,10 @@ import ipaddress
 from urllib.parse import urlsplit,urlunsplit
 test_tree=ast.parse(v3_text)
 gateway_defs=[node for node in test_tree.body if isinstance(node,ast.FunctionDef)
-              and node.name in ("_gateway_host","_make_private_gateway","_read_gateway_chunks","_studio_asset_response","_studio_patches","_gateway_timeout","_gateway_reusable","_batch_download_options","_is_model_progress")]
+              and node.name in ("_gateway_host","_make_private_gateway","_read_gateway_chunks","_studio_asset_response","_studio_patches","_gateway_timeout","_gateway_reusable","_batch_download_options","_is_model_progress","_ace_runtime_sample")]
 gateway_ns={"re":re,"urlsplit":urlsplit,"BaseHTTPRequestHandler":BaseHTTPRequestHandler,
             "ThreadingHTTPServer":ThreadingHTTPServer,"http":http,"threading":threading,
-            "secrets":secrets,"hmac":hmac,"ipaddress":ipaddress,"json":json,"tempfile":tempfile}
+            "secrets":secrets,"hmac":hmac,"ipaddress":ipaddress,"json":json,"tempfile":tempfile,"time":__import__("time"),"subprocess":__import__("subprocess"),"os":__import__("os"),"Path":Path}
 exec(compile(ast.Module(body=gateway_defs,type_ignores=[]),"<private-gateway>","exec"),gateway_ns)
 observed=[]
 class FakeACE(BaseHTTPRequestHandler):
@@ -345,6 +345,22 @@ try:
     assert ask("GET",probe)[0]==303 and state["verified"] is True
     assert state["host"]=="actual.relay.internal:8080"
     assert ask("GET","/")== (200,b"<html>ACE</html>")
+    real_sample=gateway_ns["_ace_runtime_sample"]
+    samples=[]
+    def mock_sample():
+        samples.append(1)
+        return {"gpu":[{"name":"synthetic GPU","used_mib":2048,"total_mib":15360,"util":42}],"ram_available_mib":8192,"cpu_load_1m":1.5}
+    gateway_ns["_ace_runtime_sample"]=mock_sample
+    before=len(observed)
+    for _ in range(2):
+        status,body=ask("GET","/__ace_health")
+        assert status==200 and json.loads(body)["gpu"][0]["util"]==42
+    assert len(samples)==1 and len(observed)==before
+    assert ask("GET","/__ace_health",host="other.relay.internal")[0]==403
+    assert ask("GET","/__ace_health",headers={"Origin":"https://evil.example"})[0]==403
+    assert ask("GET","/__ace_health?x=1")[0]==405
+    assert ask("POST","/__ace_health",headers={"Origin":state["origin"]},body=b"{}")[0]==405
+    gateway_ns["_ace_runtime_sample"]=real_sample
     assert ask("GET","/",host="other.relay.internal")[0]==403
     assert ask("POST","/api/sessions",headers={"Origin":"https://evil.example","Content-Type":"application/json"},body=b"{}")[0]==403
     assert ask("POST","/api/sessions",headers={"Content-Type":"application/json"},body=b"{}")[0]==403
@@ -547,13 +563,13 @@ with tempfile.TemporaryDirectory() as td:
     for name,pairs in specs.items():
         (web/name).write_text("\n".join(before for before,_ in pairs))
     assets=gateway_ns["_studio_patches"](source,"v0.4.2")
-    assert set(assets)=={"/app.js","/visuals-tab.js"}
+    assert set(assets)=={"/app.js","/visuals-tab.js","/player.js"}
     for name,pairs in specs.items():
         old,new=assets["/"+name]
         assert old==(web/name).read_bytes() and old!=new
         assert all(after.encode() in new for _,after in pairs)
     (web/"visuals-tab.js").write_text("unknown source")
-    assert set(gateway_ns["_studio_patches"](source,"v0.4.2"))=={"/app.js"}
+    assert set(gateway_ns["_studio_patches"](source,"v0.4.2"))=={"/app.js","/player.js"}
     assert gateway_ns["_studio_patches"](source,"v0.4.3")=={}
 print("OK: positive exact release anchors, incompatible asset isolated and newer release left untouched.")
 
@@ -673,3 +689,49 @@ branch=next(n for n in start_tree.body if isinstance(n,ast.If) and isinstance(n.
 calls={n.func.id for b in branch.body for n in ast.walk(b) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name)}
 assert "_show_ace" in calls and not ({"prepare","_connect_drive","start","stop_ace"} & calls)
 print("OK: 2 private gateway slots, no second installation, independent reconnect, no lost first gateway, opt-out closure.")
+
+
+# Actual JS helper behavioral tests in Node, no browser/GPU or private content.
+import subprocess
+js_status=specs["app.js"][0][1]
+code=js_status[js_status.index("let aceTiming="):js_status.index("async function aceHealthCheck")]
+filepatch=next(after for before,after in specs["app.js"] if "function aceLocalFileKind" in after)
+filejs=filepatch[:filepatch.index("function aceRouteFile")]
+pcmpatch=next(after for before,after in specs["app.js"] if "const acePCMCache" in after)
+pcmjs=pcmpatch[:pcmpatch.index("async function readPcm")]
+js=r"""
+const assert=require("node:assert/strict");const navigator={deviceMemory:8};
+"""+code+filejs+pcmjs+r"""
+aceObserve(1,"running",{stage:"music",current:10,total:100},0);
+aceObserve(1,"running",{stage:"music",current:20,total:100},2500);
+const p={stage:"music",current:40,total:100};
+const t=aceObserve(1,"running",p,5000);
+assert.equal(aceETA(t,p,5000),10);
+assert.equal(aceETA(t,p,27000),null);
+assert.equal(aceETA(aceObserve(1,"running",{stage:"first_window",current:768,total:768},6000),{current:768,total:768},6000),null);
+assert.equal(aceTiming.samples.length,1);
+for(const [time,end] of [[0,480000],[5000,960000],[10000,1440000]])aceObserveAudio(2,{event:"audio",end},false,time);
+assert.equal(aceAudioETA(2,60,10000),15);
+assert.equal(aceAudioETA(3,60,10000),null);
+assert.equal(aceAudioETA(2,60,140001),null);
+assert.equal(aceLocalFileKind({name:"song.MP3",type:"application/octet-stream"}),"audio");
+assert.equal(aceLocalFileKind({name:"inputs.json",type:"application/json"}),"json");
+assert.equal(aceLocalFileKind({name:"fake.exe",type:"application/octet-stream"}),"");
+const version={id:"test",status:"complete",samples:192000};
+const key=acePCMKey(version,0,2,"track");
+const buf=new Float32Array([1,2,3,4]).buffer;
+acePCMPut(key,version.id,buf,32);
+let read=acePCMGet(key);read[0]=99;
+assert.equal(acePCMGet(key)[0],1);
+assert.equal(acePCMKey({...version,status:"running"},0,2,"track"),null);
+aceDropPCM("test");assert.equal(acePCMGet(key),null);
+acePCMPut("a","a",buf,16);acePCMPut("b","b",buf,16);
+assert.equal(acePCMGet("a"),null);assert.equal(acePCMGet("b")[0],1);
+"""
+subprocess.run(["node","-e",js],check=True)
+print("OK: live telemetry host boundary, ETA with stage reset and stale data, audio upload routing, bounded PCM cache copies and eviction.")
+
+edit_nb=json.loads((root/'ACE_Audio_Extend.ipynb').read_text())
+for cell in edit_nb['cells']:
+    if cell['cell_type']=='code': ast.parse(''.join(cell['source']))
+print('OK: independent local audio editing notebook parses.')
