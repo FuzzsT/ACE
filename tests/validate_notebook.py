@@ -480,6 +480,28 @@ with tempfile.TemporaryDirectory() as td:
             assert storage(local,shared,True,True,True,"auto")=={"models":local/"models","outputs":local/"songs","cache":None}
         mounted[0]=False
         assert storage(local,shared,True,True,True,"auto")["cache"] is None
+        # Reproduce the exact frontend exception from google.colab._message.
+        class ColabError(Exception): pass
+        class MessageError(ColabError): pass
+        auth_calls=[]
+        def credential_failure(*a,**kw):
+            auth_calls.append(1)
+            raise MessageError("Error: credential propagation was unsuccessful")
+        fake_drive.mount=credential_failure
+        assert connect(True,"auto",45,mount)==(None,"fallback_credentials")
+        assert connect(True,"auto",45,mount)==(None,"fallback_cached_auth")
+        assert len(auth_calls)==1
+        assert connect(True,"auto",45,mount,retry=True)==(None,"fallback_credentials")
+        assert len(auth_calls)==2
+        try:
+            connect(True,"required",45,mount)
+        except RuntimeError as err:
+            assert isinstance(err.__cause__,MessageError)
+        else:
+            raise AssertionError("Required mode must surface credentials failure")
+        mounted[0]=True
+        assert connect(True,"auto",45,mount)[1]=="mounted"
+        mounted[0]=False
         fake_drive.mount=lambda *a,**kw:(_ for _ in ()).throw(KeyboardInterrupt())
         try:
             connect(True,"auto",45,mount)
